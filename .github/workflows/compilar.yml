@@ -1,0 +1,29 @@
+name: Compilar Drill808
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Acomodar archivos
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force Source
+          Move-Item *.cpp, *.h Source -Force
+
+      - name: Configurar
+        run: cmake -S . -B build -A x64
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Drill808-VST3
+          path: build/Drill808_artefacts/Release/VST3
+          if-no-files-found: error
