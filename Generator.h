@@ -127,21 +127,38 @@ namespace gen
                 hits.push_back ({ bar * 48 + h.tick, h.degree });
         }
 
-        // Decide qué notas entran con slide y cuánto sube o baja cada uno
+        // Decide qué notas entran con slide y cuánto sube o baja cada uno.
+        // Usa su propio azar y gasta lo mismo en cada nota: así, al mover las
+        // perillas de slide, el ritmo se conserva y solo cambian los slides.
+        std::mt19937 slideRandom (s.seed ^ 0x5eed5u);
+        auto next01 = [&slideRandom] { return std::uniform_real_distribution<float> (0, 1) (slideRandom); };
+
         std::vector<bool> slide (hits.size(), false);
         for (size_t i = 1; i < hits.size(); ++i)
         {
-            slide[i] = chance (s.slides);
+            const float wants = next01(), size = next01(), direction = next01();
+            slide[i] = wants < s.slides;
             if (! slide[i])
                 continue;
 
             const int widest = 1 + (int) std::lround (s.intensity * 6.0f);   // hasta una octava
-            int jump = std::max (1, widest - pick (3));
+            int jump = std::max (1, widest - std::min (2, (int) (size * 3.0f)));
             const int from = hits[i - 1].degree;
-            if (from > 3 || (from > -3 && chance (0.25f)))
+            if (from > 3 || (from > -3 && direction < 0.25f))
                 jump = -jump;
             hits[i].degree = std::clamp (from + jump, -4, 11);
+
+            if (pitchFor (s, hits[i].degree) == pitchFor (s, from))
+                hits[i].degree += 1;
         }
+
+        // Slide Length: cuanto más alto, antes entra el slide y más dura la nota de llegada
+        for (size_t i = 1; i < hits.size(); ++i)
+            if (slide[i])
+            {
+                const int room = std::clamp ((hits[i].tick - hits[i - 1].tick - 3) / 3, 0, 3);
+                hits[i].tick -= 3 * (int) std::lround (s.length * (float) room);
+            }
 
         Pattern pattern;
         pattern.bars = s.bars;
@@ -159,11 +176,7 @@ namespace gen
             if (i + 1 < hits.size() && slide[i + 1])            // montada sobre la siguiente
                 length = gap + 0.125;
 
-            int pitch = pitchFor (s, hits[i].degree);
-            if (i > 0 && slide[i] && pitch == pitchFor (s, hits[i - 1].degree))
-                pitch = pitchFor (s, hits[i].degree + 1);
-            if (i > 0 && slide[i])
-                hits[i].degree = pitch == pitchFor (s, hits[i].degree) ? hits[i].degree : hits[i].degree + 1;
+            const int pitch = pitchFor (s, hits[i].degree);
 
             if (pattern.add (pitch, start, length) < 0)
                 break;

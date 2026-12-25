@@ -101,6 +101,9 @@ Drill808Editor::Drill808Editor (Drill808Processor& p)
     if (! p.parameters.state.hasProperty ("appliedStyle"))
         p.parameters.state.setProperty ("appliedStyle", choices[0].getSelectedItemIndex(), nullptr);
 
+    status.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (status);
+
     choices[0].onChange    = [this] { applyStyle(); };
     generateButton.onClick = [this] { generatePattern(); };
     undoButton.onClick     = [this] { undo(); };
@@ -166,6 +169,53 @@ void Drill808Editor::generatePattern()
         history.erase (history.begin());
 
     roll.load (gen::generate (s, roll.current().nextId));
+    drill.lastSettings = s;
+    drill.lastPattern = roll.current();
+}
+
+// ¿El patrón sigue igual que como salió del generador?
+bool Drill808Editor::isUnedited() const
+{
+    const auto now = roll.current();
+    const auto& last = drill.lastPattern;
+
+    if (! drill.lastSettings || now.count != last.count || now.bars != last.bars)
+        return false;
+
+    for (int i = 0; i < now.count; ++i)
+    {
+        const auto& a = now.notes[(size_t) i];
+        const auto& b = last.notes[(size_t) i];
+        if (a.pitch != b.pitch || a.start != b.start || a.length != b.length)
+            return false;
+    }
+    return true;
+}
+
+// Al mover una perilla de slide se rehacen solo los slides del patrón actual
+void Drill808Editor::updateSlides()
+{
+    const bool unedited = isUnedited();
+    status.setText (unedited ? "Slides en vivo: mueve las perillas de slide"
+                             : juce::String::fromUTF8 ("Pulsa GENERATE para usar las perillas de slide"),
+                    juce::dontSendNotification);
+
+    if (! unedited)
+        return;
+
+    auto get = [this] (const char* id) { return drill.parameters.getRawParameterValue (id)->load() / 100.0f; };
+    auto s = *drill.lastSettings;
+    const float slides = get ("slides"), intensity = get ("intensity"), length = get ("slidelen");
+
+    if (s.slides == slides && s.intensity == intensity && s.length == length)
+        return;
+
+    s.slides = slides;
+    s.intensity = intensity;
+    s.length = length;
+    roll.load (gen::generate (s, roll.current().nextId));
+    drill.lastSettings = s;
+    drill.lastPattern = roll.current();
 }
 
 void Drill808Editor::undo()
@@ -181,6 +231,7 @@ void Drill808Editor::timerCallback()
 {
     playButton.setButtonText (drill.isPreviewing() ? "STOP" : "PLAY");
     barsBox.setSelectedId (roll.refresh(), juce::dontSendNotification);
+    updateSlides();
 }
 
 void Drill808Editor::paint (juce::Graphics& g)
@@ -235,6 +286,7 @@ void Drill808Editor::resized()
     playButton.setBounds (16, 340, 110, 32);
     clearButton.setBounds (136, 340, 110, 32);
     undoButton.setBounds (256, 340, 110, 32);
+    status.setBounds (376, 340, getWidth() - 672, 32);
     snapBox.setBounds (getWidth() - 286, 340, 140, 32);
     barsBox.setBounds (getWidth() - 136, 340, 120, 32);
     roll.setBounds (16, 380, getWidth() - 32, getHeight() - 416);

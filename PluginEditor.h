@@ -30,6 +30,8 @@ private:
     void applyStyle();
     void generatePattern();
     void undo();
+    void updateSlides();
+    bool isUnedited() const;
 
     Drill808Processor& drill;
 
@@ -44,6 +46,7 @@ private:
     std::array<juce::ComboBox, numChoices> choices;      // estilo, tono, escala, octava
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>, numChoices> choiceLinks;
     std::vector<Pattern> history;
+    juce::Label status;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Drill808Editor)
 };

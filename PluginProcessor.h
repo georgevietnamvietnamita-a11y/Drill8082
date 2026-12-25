@@ -1,7 +1,8 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
-#include "Sequencer.h"
+#include <optional>
+#include "Generator.h"
 
 // El "cerebro" del plugin: aquí se genera el sonido.
 class Drill808Processor : public juce::AudioProcessor
@@ -44,6 +45,10 @@ public:
     double getTempo() const                                { return tempo.load(); }
 
     juce::AudioProcessorValueTreeState parameters;
+
+    // Último patrón generado: permite que las perillas de slide lo cambien al momento
+    std::optional<gen::Settings> lastSettings;
+    Pattern lastPattern;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
