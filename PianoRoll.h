@@ -12,6 +12,29 @@ public:
     void setBars (int bars)         { pattern.bars = bars; commit(); }
     void clear()                    { pattern.count = 0; dragged = -1; commit(); }
 
+    Pattern current() const         { return pattern; }
+
+    // Sustituye el patrón (generador o deshacer) y lo deja a la vista
+    void load (const Pattern& next)
+    {
+        const unsigned id = juce::jmax (pattern.nextId, next.nextId);
+        pattern = next;
+        pattern.nextId = id;
+        dragged = -1;
+
+        if (pattern.count > 0)
+        {
+            int low = 127, high = 0;
+            for (int i = 0; i < pattern.count; ++i)
+            {
+                low = juce::jmin (low, pattern.notes[(size_t) i].pitch);
+                high = juce::jmax (high, pattern.notes[(size_t) i].pitch);
+            }
+            lowPitch = juce::jlimit (12, 72, (low + high) / 2 - rows / 2);
+        }
+        commit();
+    }
+
     // Se llama 30 veces por segundo: recoge cambios y mueve el cursor
     int refresh()
     {

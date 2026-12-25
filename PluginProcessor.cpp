@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Generator.h"
 
 Drill808Processor::Drill808Processor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
@@ -22,12 +23,34 @@ juce::AudioProcessorValueTreeState::ParameterLayout Drill808Processor::createLay
 
     add ("sub",    "Sub",    0.0f,   100.0f, 100.0f, 1.0f,  "%");
     add ("punch",  "Punch",  0.0f,   100.0f, 70.0f,  1.0f,  "%");
-    add ("glide",  "Glide",  5.0f,   500.0f, 80.0f,  1.0f,  "ms");
+    add ("glide",  "Glide",  5.0f,   500.0f, 130.0f,  1.0f,  "ms");
     add ("decay",  "Decay",  0.1f,   6.0f,   1.5f,   0.01f, "s");
     add ("tone",   "Tone",   0.0f,   100.0f, 50.0f,  1.0f,  "%");
     add ("drive",  "Drive",  0.0f,   100.0f, 30.0f,  1.0f,  "%");
     add ("pitch",  "Pitch",  -12.0f, 12.0f,  0.0f,   1.0f,  "st");
     add ("volume", "Volume", -36.0f, 0.0f,   -6.0f,  0.1f,  "dB");
+
+    // Ajustes del generador (se guardan con el proyecto)
+    add ("density",   "Density",         0.0f, 100.0f, 55.0f, 1.0f, "%");
+    add ("variation", "Variation",       0.0f, 100.0f, 35.0f, 1.0f, "%");
+    add ("slides",    "Slide Density",   0.0f, 100.0f, 50.0f, 1.0f, "%");
+    add ("intensity", "Slide Intensity", 0.0f, 100.0f, 70.0f, 1.0f, "%");
+    add ("slidelen",  "Slide Length",    0.0f, 100.0f, 75.0f, 1.0f, "%");
+
+    auto choice = [&layout] (const char* id, const char* name, juce::StringArray items, int value)
+    {
+        layout.add (std::make_unique<juce::AudioParameterChoice> (
+            juce::ParameterID { id, 1 }, name, items, value));
+    };
+
+    juce::StringArray styleNames;
+    for (const auto& style : gen::styles())
+        styleNames.add (style.name);
+
+    choice ("style",  "Style",  styleNames, 0);
+    choice ("key",    "Key",    { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0);
+    choice ("scale",  "Scale",  { "Minor", "Major" }, 0);
+    choice ("octave", "Octave", { "-1", "0", "+1" }, 1);
     return layout;
 }
 

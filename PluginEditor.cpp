@@ -1,11 +1,15 @@
 #include "PluginEditor.h"
+#include "Generator.h"
 
 namespace
 {
     const juce::Colour background { 0xff0b0809 };
     const juce::Colour red        { 0xffe8101f };
-    const char* const ids[]   { "sub", "punch", "glide", "decay", "tone", "drive", "pitch", "volume" };
-    const char* const names[] { "SUB", "PUNCH", "GLIDE", "DECAY", "TONE", "DRIVE", "PITCH", "VOLUME" };
+    const char* const ids[]   { "sub", "punch", "glide", "decay", "tone", "drive", "pitch", "volume",
+                                "density", "variation", "slides", "intensity", "slidelen" };
+    const char* const names[] { "SUB", "PUNCH", "GLIDE", "DECAY", "TONE", "DRIVE", "PITCH", "VOLUME",
+                                "DENSITY", "VARIATION", "SLIDE DENSITY", "SLIDE INTENS.", "SLIDE LENGTH" };
+    const char* const choiceIds[] { "style", "key", "scale", "octave" };
 }
 
 RedKnobs::RedKnobs()
@@ -71,7 +75,6 @@ Drill808Editor::Drill808Editor (Drill808Processor& p)
     }
 
     playButton.onClick  = [this] { drill.setPreview (! drill.isPreviewing()); };
-    clearButton.onClick = [this] { roll.clear(); };
 
     snapBox.addItemList ({ "1/8", "1/16", "1/32", "1/8 tresillo" }, 1);
     snapBox.onChange = [this]
@@ -86,10 +89,28 @@ Drill808Editor::Drill808Editor (Drill808Processor& p)
     barsBox.setSelectedId (p.getPattern().bars, juce::dontSendNotification);
     barsBox.onChange = [this] { roll.setBars (barsBox.getSelectedId()); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &playButton, &clearButton, &snapBox, &barsBox, &roll })
+    for (size_t i = 0; i < (size_t) numChoices; ++i)
+    {
+        auto* parameter = dynamic_cast<juce::AudioParameterChoice*> (p.parameters.getParameter (choiceIds[i]));
+        choices[i].addItemList (parameter->choices, 1);
+        choiceLinks[i] = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+            p.parameters, choiceIds[i], choices[i]);
+        addAndMakeVisible (choices[i]);
+    }
+
+    if (! p.parameters.state.hasProperty ("appliedStyle"))
+        p.parameters.state.setProperty ("appliedStyle", choices[0].getSelectedItemIndex(), nullptr);
+
+    choices[0].onChange    = [this] { applyStyle(); };
+    generateButton.onClick = [this] { generatePattern(); };
+    undoButton.onClick     = [this] { undo(); };
+    clearButton.onClick    = [this] { history.push_back (roll.current()); roll.clear(); };
+
+    for (auto* c : std::initializer_list<juce::Component*> { &playButton, &clearButton, &undoButton,
+                                                            &generateButton, &snapBox, &barsBox, &roll })
         addAndMakeVisible (c);
 
-    setSize (1100, 660);
+    setSize (1100, 730);
     startTimerHz (30);
 }
 
@@ -97,6 +118,63 @@ Drill808Editor::~Drill808Editor()
 {
     drill.setKeyNote (-1);
     setLookAndFeel (nullptr);
+}
+
+// Al elegir otro preset se cargan sus valores de partida (luego puedes cambiarlos)
+void Drill808Editor::applyStyle()
+{
+    const int index = choices[0].getSelectedItemIndex();
+    if (index < 0 || index == (int) drill.parameters.state.getProperty ("appliedStyle", -1))
+        return;
+
+    drill.parameters.state.setProperty ("appliedStyle", index, nullptr);
+    const auto& style = gen::styles()[(size_t) index];
+
+    auto set = [this] (const char* id, float value)
+    {
+        auto* parameter = drill.parameters.getParameter (id);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    set ("density", style.density);
+    set ("variation", style.variation);
+    set ("slides", style.slides);
+    set ("intensity", style.intensity);
+    set ("slidelen", style.length);
+    set ("glide", style.glideMs);
+}
+
+void Drill808Editor::generatePattern()
+{
+    auto get = [this] (const char* id) { return drill.parameters.getRawParameterValue (id)->load(); };
+
+    gen::Settings s;
+    s.style     = (int) get ("style");
+    s.key       = (int) get ("key");
+    s.minor     = (int) get ("scale") == 0;
+    s.octave    = (int) get ("octave") - 1;
+    s.bars      = barsBox.getSelectedId();
+    s.density   = get ("density") / 100.0f;
+    s.variation = get ("variation") / 100.0f;
+    s.slides    = get ("slides") / 100.0f;
+    s.intensity = get ("intensity") / 100.0f;
+    s.length    = get ("slidelen") / 100.0f;
+    s.seed      = (unsigned) juce::Random::getSystemRandom().nextInt();
+
+    history.push_back (roll.current());
+    if (history.size() > 30)
+        history.erase (history.begin());
+
+    roll.load (gen::generate (s, roll.current().nextId));
+}
+
+void Drill808Editor::undo()
+{
+    if (history.empty())
+        return;
+
+    roll.load (history.back());
+    history.pop_back();
 }
 
 void Drill808Editor::timerCallback()
@@ -116,6 +194,13 @@ void Drill808Editor::paint (juce::Graphics& g)
     g.setFont (juce::Font (juce::FontOptions (34.0f, juce::Font::italic)));
     g.drawText ("y1had", getWidth() - 180, 24, 150, 40, juce::Justification::right);
 
+    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+    g.drawText ("KEY", 380, 20, 100, 18, juce::Justification::left);
+    g.drawText ("SCALE", 490, 20, 130, 18, juce::Justification::left);
+    g.drawText ("OCTAVE", 630, 20, 100, 18, juce::Justification::left);
+    g.drawText ("DRILL STYLE PRESETS", 16, 212, 240, 18, juce::Justification::left);
+    g.drawRoundedRectangle (10.0f, 206.0f, (float) getWidth() - 20.0f, 126.0f, 8.0f, 1.0f);
+
     g.setColour (juce::Colours::lightgrey);
     g.setFont (juce::Font (juce::FontOptions (13.0f)));
     g.drawText ("P A T T E R N   G E N E R A T O R", 30, 70, 320, 18, juce::Justification::left);
@@ -127,18 +212,30 @@ void Drill808Editor::paint (juce::Graphics& g)
 
 void Drill808Editor::resized()
 {
-    const int width = (getWidth() - 32) / numKnobs;
-
-    for (int i = 0; i < numKnobs; ++i)
+    auto place = [this] (int i, int x, int y, int width)
     {
         const auto k = (size_t) i;
-        labels[k].setBounds (16 + i * width, 94, width, 18);
-        knobs[k].setBounds (16 + i * width, 112, width, 90);
-    }
+        labels[k].setBounds (x, y, width, 18);
+        knobs[k].setBounds (x, y + 18, width, 90);
+    };
 
-    playButton.setBounds (16, 212, 110, 32);
-    clearButton.setBounds (136, 212, 110, 32);
-    snapBox.setBounds (getWidth() - 286, 212, 140, 32);
-    barsBox.setBounds (getWidth() - 136, 212, 120, 32);
-    roll.setBounds (16, 252, getWidth() - 32, getHeight() - 288);
+    const int width = (getWidth() - 32) / 8;
+    for (int i = 0; i < 8; ++i)
+        place (i, 16 + i * width, 94, width);
+
+    for (int i = 8; i < numKnobs; ++i)                  // perillas del generador
+        place (i, 540 + (i - 8) * 109, 214, 109);
+
+    choices[0].setBounds (16, 234, 240, 34);
+    generateButton.setBounds (16, 278, 500, 44);
+    choices[1].setBounds (380, 40, 100, 30);
+    choices[2].setBounds (490, 40, 130, 30);
+    choices[3].setBounds (630, 40, 100, 30);
+
+    playButton.setBounds (16, 340, 110, 32);
+    clearButton.setBounds (136, 340, 110, 32);
+    undoButton.setBounds (256, 340, 110, 32);
+    snapBox.setBounds (getWidth() - 286, 340, 140, 32);
+    barsBox.setBounds (getWidth() - 136, 340, 120, 32);
+    roll.setBounds (16, 380, getWidth() - 32, getHeight() - 416);
 }

@@ -24,8 +24,12 @@ public:
     void resized() override;
 
 private:
-    static constexpr int numKnobs = 8;
+    static constexpr int numKnobs = 13;      // 8 de sonido + 5 del generador
+    static constexpr int numChoices = 4;
     void timerCallback() override;
+    void applyStyle();
+    void generatePattern();
+    void undo();
 
     Drill808Processor& drill;
 
@@ -36,6 +40,10 @@ private:
     PianoRoll roll;
     juce::TextButton playButton { "PLAY" }, clearButton { "BORRAR" };
     juce::ComboBox snapBox, barsBox;
+    juce::TextButton generateButton { "GENERATE PATTERN" }, undoButton { "DESHACER" };
+    std::array<juce::ComboBox, numChoices> choices;      // estilo, tono, escala, octava
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>, numChoices> choiceLinks;
+    std::vector<Pattern> history;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Drill808Editor)
 };
