@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "Analysis.h"
 #include "PluginEditor.h"
 #include "Generator.h"
 
@@ -6,6 +7,7 @@ Drill808Processor::Drill808Processor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       parameters (*this, nullptr, "DRILL808", createLayout())
 {
+    formats.registerBasicFormats();
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout Drill808Processor::createLayout()
@@ -117,6 +119,64 @@ void Drill808Processor::handleMidi (const juce::MidiMessage& message, int sample
         engine.allNotesOff();
 }
 
+bool Drill808Processor::readAudio (const juce::File& file, std::vector<float>& mono, double& fileRate, double maxSeconds)
+{
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->sampleRate <= 0 || reader->lengthInSamples < 64)
+        return false;
+
+    const int length = (int) juce::jmin ((juce::int64) (reader->sampleRate * maxSeconds), reader->lengthInSamples);
+    juce::AudioBuffer<float> buffer ((int) reader->numChannels, length);
+    if (! reader->read (&buffer, 0, length, 0, true, true))
+        return false;
+
+    mono.assign ((size_t) length, 0.0f);
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+        for (int i = 0; i < length; ++i)
+            mono[(size_t) i] += buffer.getSample (c, i) / (float) buffer.getNumChannels();
+
+    fileRate = reader->sampleRate;
+    return true;
+}
+
+bool Drill808Processor::loadSample (const juce::File& file)
+{
+    auto sample = std::make_shared<Sample808>();
+    if (! readAudio (file, sample->data, sample->rate, 20.0))
+        return false;
+
+    const float detected = analysis::detectPitch (sample->data, sample->rate);
+    const bool samePath = parameters.state.getProperty ("samplePath").toString() == file.getFullPathName();
+    sample->root = samePath && parameters.state.hasProperty ("sampleRoot")
+                       ? (float) (double) parameters.state.getProperty ("sampleRoot")
+                       : (detected > 0 ? detected : 36.0f);
+
+    parameters.state.setProperty ("samplePath", file.getFullPathName(), nullptr);
+    parameters.state.setProperty ("sampleRoot", (double) sample->root.load(), nullptr);
+
+    loaded.erase (std::remove_if (loaded.begin(), loaded.end(),
+                                  [] (const auto& s) { return s.use_count() == 1; }), loaded.end());
+    loaded.push_back (sample);
+
+    const juce::SpinLock::ScopedLockType guard (sampleLock);
+    sharedSample = sample;
+    return true;
+}
+
+void Drill808Processor::clearSample()
+{
+    parameters.state.removeProperty ("samplePath", nullptr);
+    parameters.state.removeProperty ("sampleRoot", nullptr);
+    const juce::SpinLock::ScopedLockType guard (sampleLock);
+    sharedSample = nullptr;
+}
+
+std::shared_ptr<Sample808> Drill808Processor::getSample() const
+{
+    const juce::SpinLock::ScopedLockType guard (sampleLock);
+    return sharedSample;
+}
+
 Pattern Drill808Processor::getPattern() const
 {
     const juce::SpinLock::ScopedLockType guard (lock);
@@ -153,6 +213,13 @@ void Drill808Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
     updateSettings();
+
+    {
+        const juce::SpinLock::ScopedTryLockType guard (sampleLock);
+        if (guard.isLocked())
+            audioSample = sharedSample;
+    }
+    engine.setSample (audioSample.get());
 
     const float humanize = parameters.getRawParameterValue ("humanize")->load() / 100.0f;
     const float velocity = parameters.getRawParameterValue ("velocity")->load() / 100.0f;
@@ -263,6 +330,14 @@ void Drill808Processor::setStateInformation (const void* data, int size)
     }
 
     parameters.replaceState (juce::ValueTree::fromXml (*xml));
+
+    // Recupera tu sample si el archivo sigue en el mismo sitio
+    const auto path = parameters.state.getProperty ("samplePath").toString();
+    if (path.isEmpty() || ! juce::File (path).existsAsFile() || ! loadSample (juce::File (path)))
+    {
+        const juce::SpinLock::ScopedLockType guard (sampleLock);
+        sharedSample = nullptr;
+    }
 }
 
 juce::AudioProcessorEditor* Drill808Processor::createEditor()

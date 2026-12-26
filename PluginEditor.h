@@ -65,6 +65,7 @@ private:
 
 // Toda la interfaz, dibujada a 1346 x 758 como la imagen de referencia
 class Drill808Panel : public juce::Component,
+                      public juce::FileDragAndDropTarget,
                       private juce::Timer
 {
 public:
@@ -75,6 +76,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
     static constexpr int numKnobs = 15;
@@ -98,6 +101,11 @@ private:
     void saveMidi();
     bool isUnedited() const;
     void showSettings (bool);
+    void chooseFile (bool melody);
+    void useSample (const juce::File&);
+    void useMelody (const juce::File&);
+    void removeSample();
+    void showMessage (const juce::String&);
 
     struct Drawer : juce::Component
     {
@@ -133,6 +141,9 @@ private:
                      quantizeButton { "APLICAR" }, previousStyle { "<" }, nextStyle { ">" },
                      gearButton { "" };
     MidiDragButton dragButton;
+    juce::TextButton load808Button { "LOAD 808" }, synthButton { "SYNTH" },
+                     melodyButton { "LOAD MELODY" }, noMelodyButton { "X" };
+    juce::ComboBox rootBox;
     juce::Label status;
     std::vector<Pattern> history;
     std::unique_ptr<juce::FileChooser> chooser;

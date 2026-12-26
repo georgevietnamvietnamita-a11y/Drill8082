@@ -102,6 +102,7 @@ namespace gen
         double bpm = 140.0;
         std::vector<int> kick;       // golpes de kick en ticks desde el inicio del patrón
         unsigned seed = 1;
+        std::vector<int> guide;      // nota base (0-11) de la melodía en cada medio compás
     };
 
     // Nota de la escala a "degree" pasos de la tónica (admite negativos)
@@ -253,15 +254,29 @@ namespace gen
                 barHits.push_back ({ last + step / 2, 0 });
             }
 
+            // Con melodía cargada, la base de cada medio compás manda sobre el plan del estilo
+            auto guided = [&s] (int tick, int fallback)
+            {
+                if (s.guide.empty())
+                    return fallback;
+                const int pc = s.guide[(size_t) (tick / (barTicks / 2)) % s.guide.size()];
+                for (int d = 0; d < 7; ++d)
+                    if (pitchFor (s, d) % 12 == pc)
+                        return d > 4 ? d - 7 : d;
+                return fallback;
+            };
+
             // Melodía del compás
-            const int root = roots[(size_t) place];
-            const int nextRoot = roots[(size_t) ((bar + 1) % std::min (4, s.bars))];
+            const int planned = roots[(size_t) place];
+            const int nextRoot = guided (((bar + 1) % s.bars) * barTicks,
+                                         roots[(size_t) ((bar + 1) % std::min (4, s.bars))]);
             const auto& contour = style.contours[secondIdea ? motifB : motifA];
             size_t weak = 0;
 
             for (size_t i = 0; i < barHits.size(); ++i)
             {
                 auto& h = barHits[i];
+                const int root = guided (h.tick, planned);
                 h.accent = h.accent || i == 0;
                 h.degree = (h.accent || (s.mode == safe && h.kick)) ? root : root + contour[weak++ % contour.size()];
 

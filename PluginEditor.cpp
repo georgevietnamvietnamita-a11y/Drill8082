@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "Art.h"
+#include "Analysis.h"
 
 namespace
 {
@@ -280,6 +281,33 @@ Drill808Panel::Drill808Panel (Drill808Processor& p)
     gearButton.setAlpha (0.0f);                 // el engranaje se dibuja encima
     place (gearButton, 8, 4, 30, 30);
 
+    place (load808Button, 30, 237, 84, 19);
+    place (synthButton, 118, 237, 52, 19);
+    place (melodyButton, 984, 67, 150, 35);
+    place (noMelodyButton, 1138, 67, 32, 35);
+
+    for (int note = 12; note < 72; ++note)           // nota original del sample
+        rootBox.addItem (juce::MidiMessage::getMidiNoteName (note, true, true, 5), note);
+    place (rootBox, 174, 235, 74, 22);
+    rootBox.onChange = [this]
+    {
+        if (auto sample = drill.getSample())
+            if (rootBox.getSelectedId() > 0)
+            {
+                sample->root = (float) rootBox.getSelectedId();
+                drill.parameters.state.setProperty ("sampleRoot", (double) rootBox.getSelectedId(), nullptr);
+            }
+    };
+
+    load808Button.onClick  = [this] { chooseFile (false); };
+    melodyButton.onClick   = [this] { chooseFile (true); };
+    synthButton.onClick    = [this] { removeSample(); };
+    noMelodyButton.onClick = [this]
+    {
+        drill.parameters.state.removeProperty ("guide", nullptr);
+        showMessage ("Melodia quitada");
+    };
+
     setSize (designWidth, designHeight);
     startTimerHz (30);
 }
@@ -381,6 +409,10 @@ void Drill808Panel::generatePattern()
                 if (offset + tick < s.bars * gen::barTicks)
                     s.kick.push_back (offset + tick);
     }
+
+    for (const auto& note : juce::StringArray::fromTokens (drill.parameters.state.getProperty ("guide").toString(), ",", ""))
+        if (note.isNotEmpty())
+            s.guide.push_back (note.getIntValue());
 
     s.seed      = (unsigned) juce::Random::getSystemRandom().nextInt();
 
@@ -581,8 +613,111 @@ void Drill808Panel::undo()
     history.pop_back();
 }
 
+void Drill808Panel::showMessage (const juce::String& newMessage)
+{
+    message = newMessage;
+    messageTime = 240;
+}
+
+void Drill808Panel::chooseFile (bool melody)
+{
+    chooser = std::make_unique<juce::FileChooser> (melody ? "Elige tu sample de melodia" : "Elige tu sample de 808",
+                                                   juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                   "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, melody] (const juce::FileChooser& fc)
+                          {
+                              if (fc.getResult() == juce::File())
+                                  return;
+                              if (melody) useMelody (fc.getResult());
+                              else        useSample (fc.getResult());
+                          });
+}
+
+void Drill808Panel::useSample (const juce::File& file)
+{
+    if (! drill.loadSample (file))
+    {
+        showMessage ("No se pudo leer el audio (prueba con WAV)");
+        return;
+    }
+    // Ajustes neutros para que tu 808 suene como es
+    setValue ("sub", 0);
+    setValue ("punch", 0);
+    setValue ("tone", 100);
+    setValue ("drive", 0);
+    setValue ("decay", 6);
+    showMessage ("808 cargado: " + file.getFileName() + " - revisa su nota");
+}
+
+void Drill808Panel::removeSample()
+{
+    drill.clearSample();
+    drill.parameters.state.setProperty ("appliedSound", -1, nullptr);
+    applySound();
+}
+
+// Detecta tonalidad y notas de la melodia y genera un 808 que las sigue
+void Drill808Panel::useMelody (const juce::File& file)
+{
+    std::vector<float> audio;
+    double rate = 0.0;
+    if (! drill.readAudio (file, audio, rate, 90.0))
+    {
+        showMessage ("No se pudo leer el audio (prueba con WAV)");
+        return;
+    }
+
+    const auto melody = analysis::analyzeMelody (audio, rate, drill.getTempo());
+    if (! melody.key.found)
+    {
+        showMessage ("No encontre suficientes notas en ese audio");
+        return;
+    }
+
+    juce::StringArray guide;
+    for (int note : melody.guide)
+        guide.add (juce::String (note));
+    drill.parameters.state.setProperty ("guide", guide.joinIntoString (","), nullptr);
+
+    choices[1].setSelectedItemIndex (melody.key.root, juce::sendNotificationSync);
+    choices[2].setSelectedItemIndex (melody.key.minor ? 0 : 1, juce::sendNotificationSync);
+    barsBox.setSelectedId (juce::jmin (8, melody.bars), juce::sendNotificationSync);
+    generatePattern();
+
+    showMessage (choices[1].getText().fromFirstOccurrenceOf (": ", false, false)
+                 + (melody.key.minor ? " Minor, " : " Major, ") + juce::String (melody.bars) + " compases, "
+                 + juce::String (juce::roundToInt (melody.bpm)) + " BPM");
+}
+
+bool Drill808Panel::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return files.size() == 1 && juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3");
+}
+
+// Soltar sobre el piano roll = melodia; sobre el resto = 808
+void Drill808Panel::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    if (roll.getBounds().contains (x, y))
+        useMelody (juce::File (files[0]));
+    else
+        useSample (juce::File (files[0]));
+}
+
 void Drill808Panel::timerCallback()
 {
+    const auto sample = drill.getSample();
+    rootBox.setVisible (sample != nullptr);
+    synthButton.setEnabled (sample != nullptr);
+    load808Button.setToggleState (sample != nullptr, juce::dontSendNotification);
+    if (sample != nullptr)
+        rootBox.setSelectedId (juce::roundToInt (sample->root.load()), juce::dontSendNotification);
+
+    const bool hasMelody = drill.parameters.state.hasProperty ("guide");
+    melodyButton.setButtonText (hasMelody ? "MELODY ON" : "LOAD MELODY");
+    melodyButton.setToggleState (hasMelody, juce::dontSendNotification);
+    noMelodyButton.setVisible (hasMelody);
+
     playButton.setButtonText (drill.isPreviewing() ? "STOP" : "PLAY");
     barsBox.setSelectedId (roll.refresh(), juce::dontSendNotification);
     slideList.setSelected (choices[0].getSelectedItemIndex());

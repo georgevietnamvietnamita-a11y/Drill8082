@@ -5,6 +5,7 @@
 #include <optional>
 #include "Generator.h"
 #include "PatternTools.h"
+#include <memory>
 
 // El "cerebro" del plugin: aquí se genera el sonido.
 class Drill808Processor : public juce::AudioProcessor
@@ -48,6 +49,12 @@ public:
 
     juce::AudioProcessorValueTreeState parameters;
 
+    // Tu sample de 808
+    bool loadSample (const juce::File&);
+    void clearSample();
+    std::shared_ptr<Sample808> getSample() const;
+    bool readAudio (const juce::File&, std::vector<float>& mono, double& rate, double maxSeconds);
+
     // Último patrón generado: permite que las perillas de slide lo cambien al momento
     std::optional<gen::Settings> lastSettings;
     Pattern lastPattern;
@@ -70,6 +77,11 @@ private:
     Engine808 engine;
     Sequencer sequencer;
     double rate = 44100.0;
+
+    mutable juce::SpinLock sampleLock;
+    std::shared_ptr<Sample808> sharedSample, audioSample;
+    std::vector<std::shared_ptr<Sample808>> loaded;    // para no borrar memoria desde el audio
+    juce::AudioFormatManager formats;
 
     // La ventana edita "shared"; el audio trabaja con su propia copia
     mutable juce::SpinLock lock;
