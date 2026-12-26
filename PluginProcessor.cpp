@@ -36,6 +36,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout Drill808Processor::createLay
     add ("slides",    "Slide Density",   0.0f, 100.0f, 50.0f, 1.0f, "%");
     add ("intensity", "Slide Intensity", 0.0f, 100.0f, 70.0f, 1.0f, "%");
     add ("slidelen",  "Slide Length",    0.0f, 100.0f, 75.0f, 1.0f, "%");
+    add ("humanize",  "Humanize",        0.0f, 100.0f, 0.0f,  1.0f, "%");
+    add ("velocity",  "Velocity",        10.0f, 100.0f, 100.0f, 1.0f, "%");
 
     auto choice = [&layout] (const char* id, const char* name, juce::StringArray items, int value)
     {
@@ -50,6 +52,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Drill808Processor::createLay
     choice ("style",  "Style",  styleNames, 0);
     choice ("key",    "Key",    { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0);
     choice ("scale",  "Scale",  { "Minor", "Major" }, 0);
+    choice ("mode",   "Mode",   { "Safe", "Creative", "Experimental" }, 1);
     choice ("octave", "Octave", { "-1", "0", "+1" }, 1);
     return layout;
 }
@@ -84,8 +87,27 @@ void Drill808Processor::updateSettings()
     engine.setSettings (s);
 }
 
-void Drill808Processor::handleMidi (const juce::MidiMessage& message)
+void Drill808Processor::handleMidi (const juce::MidiMessage& message, int samplePosition)
 {
+    if (keyListening.load() && message.isNoteOn())
+    {
+        ++heardNotes[(size_t) (message.getNoteNumber() % 12)];
+        return;
+    }
+
+    // Mientras se captura el kick, las notas se anotan y no suenan
+    if (kickCapture.load() && message.isNoteOn())
+    {
+        const double beat = blockBeat + samplePosition * beatsPerSample;
+        if (transportRunning && beat >= 0.0)
+        {
+            const int total = (int) playing.beats() * gen::beatTicks;
+            const int tick = (int) std::lround (std::fmod (beat, playing.beats()) * gen::beatTicks / 3.0) * 3;
+            kickHits[(size_t) (tick % total)] = true;
+        }
+        return;
+    }
+
     if (message.isNoteOn())
         engine.noteOn (message.getNoteNumber(), message.getFloatVelocity());
     else if (message.isNoteOff())
@@ -131,13 +153,18 @@ void Drill808Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     buffer.clear();
     updateSettings();
 
-    if (audioVersion != version.load())
+    const float humanize = parameters.getRawParameterValue ("humanize")->load() / 100.0f;
+    const float velocity = parameters.getRawParameterValue ("velocity")->load() / 100.0f;
+
+    if (audioVersion != version.load() || humanize != humanizeUsed || velocity != velocityUsed)
     {
         const juce::SpinLock::ScopedTryLockType guard (lock);
         if (guard.isLocked())
         {
-            playing = shared;
+            playing = tools::perform (shared, humanize, velocity);
             audioVersion = version.load();
+            humanizeUsed = humanize;
+            velocityUsed = velocity;
         }
     }
 
@@ -180,7 +207,7 @@ void Drill808Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     {
         const int eventPosition = juce::jlimit (0, buffer.getNumSamples(), metadata.samplePosition);
         render (buffer, position, eventPosition);
-        handleMidi (metadata.getMessage());
+        handleMidi (metadata.getMessage(), eventPosition);
         position = eventPosition;
     }
     render (buffer, position, buffer.getNumSamples());

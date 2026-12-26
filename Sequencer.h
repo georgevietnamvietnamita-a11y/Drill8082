@@ -10,6 +10,7 @@ struct Note
     unsigned id = 0;
     int pitch = 36;
     double start = 0.0, length = 0.5;
+    float velocity = 1.0f;
 };
 
 struct Pattern
@@ -74,7 +75,7 @@ public:
             if (! covers (pattern, n, beat) || isActive (n.id) || activeCount == maxActive)
                 continue;
 
-            engine.noteOn (n.pitch, 1.0f);
+            engine.noteOn (n.pitch, n.velocity);
             active[(size_t) activeCount++] = { n.id, n.pitch };
         }
     }

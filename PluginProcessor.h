@@ -1,8 +1,10 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
+#include <array>
 #include <optional>
 #include "Generator.h"
+#include "PatternTools.h"
 
 // El "cerebro" del plugin: aquí se genera el sonido.
 class Drill808Processor : public juce::AudioProcessor
@@ -50,10 +52,19 @@ public:
     std::optional<gen::Settings> lastSettings;
     Pattern lastPattern;
 
+    // Captura del ritmo del kick a partir de las notas MIDI de FL Studio
+    static constexpr int kickSlots = 8 * 4 * gen::beatTicks;
+    std::atomic<bool> kickCapture { false };
+    std::array<std::atomic<bool>, kickSlots> kickHits {};
+
+    // Auto Detect: cuenta las notas MIDI recibidas
+    std::atomic<bool> keyListening { false };
+    std::array<std::atomic<int>, 12> heardNotes {};
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void updateSettings();
-    void handleMidi (const juce::MidiMessage&);
+    void handleMidi (const juce::MidiMessage&, int samplePosition);
     void render (juce::AudioBuffer<float>&, int start, int end);
 
     Engine808 engine;
@@ -64,7 +75,8 @@ private:
     mutable juce::SpinLock lock;
     Pattern shared = Pattern::demo(), playing = shared;
     std::atomic<int> version { 1 }, keyNote { -1 };
-    int audioVersion = 1, soundingKey = -1;
+    int audioVersion = 0, soundingKey = -1;
+    float humanizeUsed = -1.0f, velocityUsed = -1.0f;
 
     std::atomic<bool> preview { false };
     std::atomic<double> playPosition { -1.0 }, tempo { 120.0 };

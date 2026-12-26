@@ -9,6 +9,7 @@ public:
                                                 seen (p.getPatternVersion()) {}
 
     void setSnap (double beats)     { snap = beats; repaint(); }
+    double getSnap() const          { return snap; }
     void setBars (int bars)         { pattern.bars = bars; commit(); }
     void clear()                    { pattern.count = 0; dragged = -1; commit(); }
 
@@ -206,7 +207,7 @@ public:
     }
 
 private:
-    static constexpr int rows = 25, keyWidth = 54;
+    static constexpr int rows = 23, keyWidth = 54;
 
     int topPitch() const            { return lowPitch + rows - 1; }
     float rowHeight() const         { return (float) getHeight() / (float) rows; }
