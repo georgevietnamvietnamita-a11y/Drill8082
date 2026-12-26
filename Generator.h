@@ -102,7 +102,7 @@ namespace gen
         double bpm = 140.0;
         std::vector<int> kick;       // golpes de kick en ticks desde el inicio del patrón
         unsigned seed = 1;
-        std::vector<int> guide;      // nota base (0-11) de la melodía en cada medio compás
+        std::vector<int> guide;      // nota base (0-11) de la melodía en cada corchea
     };
 
     // Nota de la escala a "degree" pasos de la tónica (admite negativos)
@@ -254,32 +254,36 @@ namespace gen
                 barHits.push_back ({ last + step / 2, 0 });
             }
 
-            // Con melodía cargada, la base de cada medio compás manda sobre el plan del estilo
-            auto guided = [&s] (int tick, int fallback)
-            {
-                if (s.guide.empty())
-                    return fallback;
-                const int pc = s.guide[(size_t) (tick / (barTicks / 2)) % s.guide.size()];
-                for (int d = 0; d < 7; ++d)
-                    if (pitchFor (s, d) % 12 == pc)
-                        return d > 4 ? d - 7 : d;
-                return fallback;
-            };
+            // Con melodía: hay un golpe donde la melodía cambia de nota
+            if (! s.guide.empty())
+                for (int t = origin; t < origin + barTicks; t += beatTicks / 2)
+                {
+                    const int i = t / (beatTicks / 2), n = (int) s.guide.size();
+                    const bool changes = t == origin || s.guide[(size_t) (i % n)] != s.guide[(size_t) ((i - 1) % n)];
+                    if (changes && std::none_of (barHits.begin(), barHits.end(),
+                                                 [t] (const Hit& h) { return std::abs (h.tick - t) <= step; }))
+                        barHits.push_back ({ t, 0, true });
+                }
+            std::sort (barHits.begin(), barHits.end(), [] (const Hit& x, const Hit& y) { return x.tick < y.tick; });
 
             // Melodía del compás
-            const int planned = roots[(size_t) place];
-            const int nextRoot = guided (((bar + 1) % s.bars) * barTicks,
-                                         roots[(size_t) ((bar + 1) % std::min (4, s.bars))]);
+            const int root = roots[(size_t) place];
+            const int nextRoot = roots[(size_t) ((bar + 1) % std::min (4, s.bars))];
             const auto& contour = style.contours[secondIdea ? motifB : motifA];
             size_t weak = 0;
 
             for (size_t i = 0; i < barHits.size(); ++i)
             {
                 auto& h = barHits[i];
-                const int root = guided (h.tick, planned);
                 h.accent = h.accent || i == 0;
-                h.degree = (h.accent || (s.mode == safe && h.kick)) ? root : root + contour[weak++ % contour.size()];
 
+                if (! s.guide.empty())          // sigue la nota de tu melodía
+                {
+                    h.degree = h.octave ? 7 : 0;
+                    continue;
+                }
+
+                h.degree = (h.accent || (s.mode == safe && h.kick)) ? root : root + contour[weak++ % contour.size()];
                 if (h.octave)
                     h.degree = root + 7;
                 if (vary && kind == 2 && h.tick >= tailStart && ! h.accent)
@@ -289,7 +293,7 @@ namespace gen
             }
 
             // Resolución: la última nota débil se acerca por grado a la siguiente fundamental
-            if (barHits.size() > 1 && ! barHits.back().accent && (answering || closing))
+            if (s.guide.empty() && barHits.size() > 1 && ! barHits.back().accent && (answering || closing))
                 barHits.back().degree = nextRoot + (s.mode == safe || unit() < 0.6f ? 1 : -1);
 
             for (auto h : barHits)
@@ -312,72 +316,74 @@ namespace gen
         }
         hits = clean;
 
-        // ---- Slides: se puntúa cada candidato y ganan los mejores ----
-        std::mt19937 slideRandom (s.seed ^ 0x5eed5u);
-        struct Candidate { float score; size_t index; };
-        std::vector<Candidate> candidates;
+        // ---- Slides: siempre en los mismos lugares musicales, sin azar ----
+        // 1) final de la frase  2) final de la respuesta  3) último contratiempo de cada compás
+        // 4) primer contratiempo de cada compás. Slide Density decide hasta qué nivel se usa
+        const int limit = style.maxShare < 0.5f ? 2 : 4;            // estilos sobrios: menos slides
+        const int levelWanted = s.slides <= 0.01f ? 0 : std::min (limit, 1 + (int) (s.slides * 3.999f));
 
-        for (size_t i = 1; i < hits.size(); ++i)
+        auto canSlide = [&hits] (size_t i)
         {
-            const float jitter = (float) (slideRandom() % 1000u) / 4000.0f;
-            const int gap = hits[i].tick - hits[i - 1].tick;
-            if (gap > 2 * beatTicks)
-                continue;                                  // tras un silencio largo no se desliza
+            return i > 0 && hits[i].tick - hits[i - 1].tick <= 2 * beatTicks
+                   && ! hits[i - 1].slide && ! (i + 1 < hits.size() && hits[i + 1].slide);
+        };
 
-            const bool offbeat = strength (hits[i].tick) <= 1;
-            const bool end = i + 1 == hits.size() || hits[i + 1].tick / barTicks != hits[i].tick / barTicks;
-            const bool intoDownbeat = strength (hits[i].tick) == 4;
-            const int interval = hits[i].degree - hits[i - 1].degree;
+        for (int level = 1; level <= levelWanted; ++level)
+            for (int bar = 0; bar < s.bars; ++bar)
+            {
+                const bool closing = bar % 4 == 3 || bar == s.bars - 1;
+                if ((level == 1 && ! closing) || (level == 2 && (closing || bar % 2 == 0)))
+                    continue;
 
-            float score = jitter + (offbeat ? style.onOffbeat : 0.0f)
-                        + (end ? style.atPhraseEnd : 0.0f)
-                        + (intoDownbeat ? style.onDownbeat : 0.0f)
-                        + (interval > 0 ? style.upward : 1.0f - style.upward)
-                        + (interval != 0 ? 0.3f : 0.0f)
-                        + (gap <= beatTicks ? 0.2f : -0.2f)
-                        - (hits[i].kick ? 0.3f : 0.0f);
-            candidates.push_back ({ score, i });
-        }
+                std::vector<size_t> offbeats;
+                for (size_t i = 1; i < hits.size(); ++i)
+                    if (hits[i].tick / barTicks == bar && hits[i].tick % barTicks != 0)
+                        offbeats.push_back (i);
+                if (level == 4)
+                    std::sort (offbeats.begin(), offbeats.end());
+                else
+                    std::reverse (offbeats.begin(), offbeats.end());
 
-        std::stable_sort (candidates.begin(), candidates.end(),
-                          [] (Candidate x, Candidate y) { return x.score > y.score; });
+                for (size_t i : offbeats)
+                    if (hits[i].slide) break;
+                    else if (canSlide (i)) { hits[i].slide = true; break; }
+            }
 
-        const float modeShare = s.mode == safe ? 0.7f : s.mode == creative ? 1.0f : 1.15f;
-        const int wanted = (int) std::lround (s.slides * std::min (1.0f, style.maxShare * modeShare) * (float) candidates.size());
-        int chosen = 0;
+        // Destino: una segunda (intensidad baja), la quinta (media) o la octava (alta)
+        const int reach = s.intensity < 0.25f ? 1 : s.intensity < 0.55f ? 4 : 7;
 
-        for (const auto& c : candidates)
+        // Nota real (semitonos) de cada golpe
+        std::vector<int> pitches;
+        for (const auto& h : hits)
         {
-            if (chosen >= wanted)
-                break;
-            const bool chained = hits[c.index - 1].slide
-                                 || (c.index + 1 < hits.size() && hits[c.index + 1].slide);
-            if (chained && (float) (c.index * 37 % 100) / 100.0f > style.chain)
-                continue;                                  // no todos los estilos encadenan
-            hits[c.index].slide = true;
-            ++chosen;
+            if (s.guide.empty())
+                pitches.push_back (pitchFor (s, h.degree));
+            else
+            {
+                // +step: una nota anticipada toma ya la nota que viene
+                const int pc = s.guide[(size_t) ((h.tick + step) / (beatTicks / 2)) % s.guide.size()];
+                pitches.push_back (36 + pc - (pc > 6 ? 12 : 0) + s.octave * 12 + (h.degree >= 7 ? 12 : 0));
+            }
         }
-
-        // Destino de cada slide: paso, tercera, quinta u octava según la intensidad
-        static const int intervals[] { 1, 2, 4, 7 };
-        const int reach = (int) std::lround (s.intensity * 3.0f);
 
         for (size_t i = 1; i < hits.size(); ++i)
         {
             if (! hits[i].slide)
                 continue;
-            auto& h = hits[i];
-            const int from = hits[i - 1].degree;
 
-            if (! h.accent)
+            // Si la nota ya cambia respecto a la anterior en tu melodía, el slide va a esa nota
+            const bool melodyMoves = ! s.guide.empty() && pitches[i] % 12 != pitches[i - 1] % 12;
+            if (! melodyMoves)
             {
-                const bool wantsUp = style.upward >= 0.5f ? from <= 4 : from < -1;
-                h.degree = from + (wantsUp ? intervals[reach] : -intervals[reach]);
-                if (h.degree < -4) h.degree = from + intervals[reach];
-                if (h.degree > 11) h.degree = from - intervals[reach];
+                int target;
+                if (s.guide.empty())
+                    target = pitchFor (s, hits[i - 1].degree + reach);
+                else
+                    target = pitches[i - 1] + (reach == 7 ? 12 : reach == 4 ? 7 : 5);
+                pitches[i] = target > pitchFor (s, 11) + 2 ? pitches[i - 1] - 12 : target;
             }
-            if (pitchFor (s, h.degree) == pitchFor (s, from))
-                h.degree = from + (from > 3 ? -intervals[std::max (1, reach)] : intervals[std::max (1, reach)]);
+            if (pitches[i] == pitches[i - 1])
+                pitches[i] += 12;
         }
 
         // Slide Length: el slide entra antes (sin mover acentos ni golpes de kick)
@@ -405,7 +411,7 @@ namespace gen
             if (i + 1 < hits.size() && hits[i + 1].slide)
                 length = gap + 0.125;                       // montada sobre la siguiente
 
-            if (pattern.add (pitchFor (s, hits[i].degree), start, length) < 0)
+            if (pattern.add (pitches[i], start, length) < 0)
                 break;
         }
         return pattern;

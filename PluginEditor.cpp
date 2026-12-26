@@ -304,7 +304,7 @@ Drill808Panel::Drill808Panel (Drill808Processor& p)
     synthButton.onClick    = [this] { removeSample(); };
     noMelodyButton.onClick = [this]
     {
-        drill.parameters.state.removeProperty ("guide", nullptr);
+        drill.parameters.state.removeProperty ("guide8", nullptr);
         showMessage ("Melodia quitada");
     };
 
@@ -410,7 +410,7 @@ void Drill808Panel::generatePattern()
                     s.kick.push_back (offset + tick);
     }
 
-    for (const auto& note : juce::StringArray::fromTokens (drill.parameters.state.getProperty ("guide").toString(), ",", ""))
+    for (const auto& note : juce::StringArray::fromTokens (drill.parameters.state.getProperty ("guide8").toString(), ",", ""))
         if (note.isNotEmpty())
             s.guide.push_back (note.getIntValue());
 
@@ -660,34 +660,60 @@ void Drill808Panel::removeSample()
 // Detecta tonalidad y notas de la melodia y genera un 808 que las sigue
 void Drill808Panel::useMelody (const juce::File& file)
 {
+    // Los avisos salen en una ventana para que no pasen desapercibidos
+    auto alert = [this] (const juce::String& title, const juce::String& body)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title, body, "OK", this);
+        showMessage (title);
+    };
+
     std::vector<float> audio;
     double rate = 0.0;
     if (! drill.readAudio (file, audio, rate, 90.0))
     {
-        showMessage ("No se pudo leer el audio (prueba con WAV)");
+        alert ("No se pudo leer el audio", "Exporta el sample como WAV desde FL Studio y vuelve a cargarlo.");
         return;
     }
 
     const auto melody = analysis::analyzeMelody (audio, rate, drill.getTempo());
-    if (! melody.key.found)
+    if (! melody.found)
     {
-        showMessage ("No encontre suficientes notas en ese audio");
+        alert ("No encontre notas en ese audio", "Usa un loop de melodia sin bateria, de al menos un compas.");
         return;
     }
 
     juce::StringArray guide;
     for (int note : melody.guide)
         guide.add (juce::String (note));
-    drill.parameters.state.setProperty ("guide", guide.joinIntoString (","), nullptr);
+    drill.parameters.state.setProperty ("guide8", guide.joinIntoString (","), nullptr);
 
-    choices[1].setSelectedItemIndex (melody.key.root, juce::sendNotificationSync);
-    choices[2].setSelectedItemIndex (melody.key.minor ? 0 : 1, juce::sendNotificationSync);
-    barsBox.setSelectedId (juce::jmin (8, melody.bars), juce::sendNotificationSync);
+    if (melody.key.found)
+    {
+        choices[1].setSelectedItemIndex (melody.key.root, juce::sendNotificationSync);
+        choices[2].setSelectedItemIndex (melody.key.minor ? 0 : 1, juce::sendNotificationSync);
+    }
+    int bars = 1;
+    while (bars < 8 && bars < melody.bars)
+        bars *= 2;
+    barsBox.setSelectedId (bars, juce::sendNotificationSync);
     generatePattern();
 
-    showMessage (choices[1].getText().fromFirstOccurrenceOf (": ", false, false)
-                 + (melody.key.minor ? " Minor, " : " Major, ") + juce::String (melody.bars) + " compases, "
-                 + juce::String (juce::roundToInt (melody.bpm)) + " BPM");
+    // Muestra lo que escuchó, para que puedas compararlo con tu melodía
+    static const char* const noteNames[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    juce::String heard;
+    for (size_t i = 0; i < melody.guide.size() && i < 64; i += 2)
+    {
+        if (i % 8 == 0)
+            heard << "\nCompas " << (int) (i / 8 + 1) << ":  ";
+        heard << noteNames[melody.guide[i]] << "  ";
+    }
+
+    alert ("Melodia analizada",
+           juce::String ("Tonalidad: ") + (melody.key.found ? juce::String (noteNames[melody.key.root])
+                                                                 + (melody.key.minor ? " menor" : " mayor")
+                                                           : juce::String ("sin determinar"))
+               + "\nTempo usado: " + juce::String (juce::roundToInt (melody.bpm)) + " BPM"
+               + "\n\nNotas por negra:" + heard);
 }
 
 bool Drill808Panel::isInterestedInFileDrag (const juce::StringArray& files)
@@ -713,7 +739,7 @@ void Drill808Panel::timerCallback()
     if (sample != nullptr)
         rootBox.setSelectedId (juce::roundToInt (sample->root.load()), juce::dontSendNotification);
 
-    const bool hasMelody = drill.parameters.state.hasProperty ("guide");
+    const bool hasMelody = drill.parameters.state.hasProperty ("guide8");
     melodyButton.setButtonText (hasMelody ? "MELODY ON" : "LOAD MELODY");
     melodyButton.setToggleState (hasMelody, juce::dontSendNotification);
     noMelodyButton.setVisible (hasMelody);
