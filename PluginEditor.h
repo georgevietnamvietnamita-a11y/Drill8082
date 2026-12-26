@@ -78,6 +78,9 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
+    void fileDragEnter (const juce::StringArray&, int x, int y) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
 
 private:
     static constexpr int numKnobs = 15;
@@ -150,6 +153,7 @@ private:
     juce::String message;
     int messageTime = 0;
     bool settingsOpen = false;
+    int dragZone = 0;          // 0 nada, 1 melodia, 2 sonido 808
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Drill808Panel)
 };

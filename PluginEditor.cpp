@@ -721,13 +721,39 @@ bool Drill808Panel::isInterestedInFileDrag (const juce::StringArray& files)
     return files.size() == 1 && juce::File (files[0]).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3");
 }
 
-// Soltar sobre el piano roll = melodia; sobre el resto = 808
+namespace
+{
+    // Solo el recuadro 808 TYPE carga un sonido; todo lo demas escanea la melodia
+    const juce::Rectangle<int> soundZone { 12, 160, 244, 100 };
+}
+
+void Drill808Panel::fileDragEnter (const juce::StringArray& files, int x, int y)  { fileDragMove (files, x, y); }
+
+void Drill808Panel::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    const int zone = soundZone.contains (x, y) ? 2 : 1;
+    if (zone != dragZone)
+    {
+        dragZone = zone;
+        repaint();
+    }
+}
+
+void Drill808Panel::fileDragExit (const juce::StringArray&)
+{
+    dragZone = 0;
+    repaint();
+}
+
 void Drill808Panel::filesDropped (const juce::StringArray& files, int x, int y)
 {
-    if (roll.getBounds().contains (x, y))
-        useMelody (juce::File (files[0]));
-    else
+    dragZone = 0;
+    repaint();
+
+    if (soundZone.contains (x, y))
         useSample (juce::File (files[0]));
+    else
+        useMelody (juce::File (files[0]));
 }
 
 void Drill808Panel::timerCallback()
@@ -811,7 +837,7 @@ void Drill808Panel::paint (juce::Graphics& g)
     g.drawImage (badgeArt, { 1033.0f, 612.0f, 297.0f, 118.0f });
     g.setColour (line);
     g.drawRect (getLocalBounds(), 2);
-    text (g, "Clic: crear o mover  |  Borde derecho: alargar  |  Clic derecho: borrar  |  Rueda: subir o bajar",
+    text (g, "Arrastra tu melodia a la ventana  |  Clic: crear o mover  |  Borde derecho: alargar  |  Clic derecho: borrar  |  Rueda: subir o bajar",
           12, 735, 1322, 12.0f, juce::Colour (0xff6f696b), centred);
 }
 
@@ -824,6 +850,27 @@ void Drill808Panel::paintOverChildren (juce::Graphics& g)
     gear.setUsingNonZeroWinding (false);
     g.setColour (settingsOpen ? red : grey);
     g.fillPath (gear);
+
+    // Aviso mientras arrastras un archivo encima
+    if (dragZone != 0)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.75f));
+        g.fillRect (getLocalBounds());
+        g.setFont (bold (30.0f));
+
+        auto zone = [&g, this] (juce::Rectangle<int> area, const juce::String& label, bool active)
+        {
+            g.setColour (active ? red.withAlpha (0.35f) : juce::Colours::black);
+            g.fillRoundedRectangle (area.toFloat(), 10.0f);
+            g.setColour (active ? juce::Colours::white : red);
+            g.drawRoundedRectangle (area.toFloat(), 10.0f, 2.5f);
+            g.drawFittedText (label, area.reduced (8), juce::Justification::centred, 3);
+        };
+        zone ({ 270, 270, 1060, 328 }, "SUELTA AQUI TU MELODIA\nse escanea y se crea el 808", dragZone == 1);
+        g.setFont (bold (20.0f));
+        zone (soundZone, "SONIDO 808", dragZone == 2);
+        return;
+    }
 
     // Dado del botón GENERATE PATTERN
     g.setColour (red);
