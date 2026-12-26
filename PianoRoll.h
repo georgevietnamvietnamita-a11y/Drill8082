@@ -52,26 +52,36 @@ public:
     void paint (juce::Graphics& g) override
     {
         const juce::Colour red { 0xffe8101f };
-        g.fillAll (juce::Colour (0xff0e0b0c));
+        g.fillAll (juce::Colour (0xff0c090a));
 
         for (int row = 0; row < rows; ++row)
         {
             const int pitch = topPitch() - row;
             const bool black = juce::MidiMessage::isMidiNoteBlack (pitch);
-            const float y = (float) row * rowHeight();
+            const float y = yFor (pitch), h = rowHeight();
 
-            g.setColour (juce::Colour (black ? 0xff0e0b0c : 0xff171314));
-            g.fillRect ((float) keyWidth, y, gridWidth(), rowHeight() - 1.0f);
+            g.setColour (juce::Colour (black ? 0xff0e0b0c : 0xff161213));
+            g.fillRect ((float) keyWidth, y, gridWidth(), h - 1.0f);
+            if (pitch % 12 == 0)
+            {
+                g.setColour (red.withAlpha (0.07f));
+                g.fillRect ((float) keyWidth, y, gridWidth(), h - 1.0f);
+            }
 
-            g.setColour (black ? juce::Colour (0xff111111) : juce::Colour (0xffb8b8b8));
-            g.fillRect (0.0f, y, (float) keyWidth - 4.0f, rowHeight() - 1.0f);
-
+            g.setColour (juce::Colour (0xffb4b0b1));                    // tecla blanca
+            g.fillRect (2.0f, y, 60.0f, black ? h : h - 1.0f);
+            if (black)
+            {
+                g.setColour (juce::Colour (0xff0a0809));                // tecla negra
+                g.fillRoundedRectangle (2.0f, y, 38.0f, h - 1.0f, 2.0f);
+            }
             if (pitch % 12 == 0)   // FL Studio llama C3 a la nota 36
             {
-                g.setColour (juce::Colours::black);
-                g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-                g.drawText ("C" + juce::String (pitch / 12), 4, (int) y, keyWidth - 12,
-                            (int) rowHeight(), juce::Justification::centredRight);
+                g.setColour (juce::Colour (0xff8a0f16));
+                g.fillRect (2.0f, y, 56.0f, h - 1.0f);
+                g.setColour (juce::Colours::white);
+                g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
+                g.drawText ("C" + juce::String (pitch / 12), 66, (int) y, 30, (int) h, juce::Justification::centredLeft);
             }
         }
 
@@ -80,9 +90,16 @@ public:
             const double beat = i * snap;
             const bool bar  = std::abs (std::remainder (beat, 4.0)) < 0.001;
             const bool main = std::abs (std::remainder (beat, 1.0)) < 0.001;
-            g.setColour (juce::Colour (bar ? 0xff8a8486 : main ? 0xff443a3c : 0xff251f21));
-            g.fillRect (xFor (beat), 0.0f, 1.0f, (float) getHeight());
+            g.setColour (juce::Colour (bar ? 0xff8a8486 : main ? 0xff3d3436 : 0xff221c1e));
+            g.fillRect (xFor (beat), (float) (bar || main ? 10 : ruler), 1.0f, (float) getHeight());
         }
+
+        g.setColour (juce::Colours::white);                             // regla: compás.negra
+        g.setFont (juce::Font (juce::FontOptions (13.0f)));
+        const int every = pattern.bars > 4 ? 4 : 1;
+        for (int beat = 0; beat < (int) pattern.beats(); beat += every)
+            g.drawText (juce::String (beat / 4 + 1) + "." + juce::String (beat % 4 + 1),
+                        (int) xFor (beat) + 5, 8, 40, 18, juce::Justification::centredLeft);
 
         juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (keyWidth, 0, getWidth() - keyWidth, getHeight());
@@ -93,6 +110,8 @@ public:
         for (int i = 0; i < pattern.count; ++i)
         {
             const auto& n = pattern.notes[(size_t) i];
+            g.setColour (red.withAlpha (0.25f));                        // brillo neón
+            g.fillRoundedRectangle (boundsOf (n).expanded (1.5f, 1.0f), 4.0f);
             g.setColour (red);
             g.fillRoundedRectangle (boundsOf (n).reduced (0.5f, 1.0f), 2.0f);
             g.setColour (juce::Colours::black.withAlpha (0.4f));
@@ -133,6 +152,9 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         dragged = -1;
+
+        if (e.y < ruler)
+            return;
 
         if (e.x < keyWidth)
         {
@@ -207,14 +229,14 @@ public:
     }
 
 private:
-    static constexpr int rows = 23, keyWidth = 54;
+    static constexpr int rows = 21, keyWidth = 100, ruler = 30;
 
     int topPitch() const            { return lowPitch + rows - 1; }
-    float rowHeight() const         { return (float) getHeight() / (float) rows; }
+    float rowHeight() const         { return (float) (getHeight() - ruler) / (float) rows; }
     float gridWidth() const         { return (float) (getWidth() - keyWidth); }
     float xFor (double beat) const  { return (float) keyWidth + (float) (beat / pattern.beats()) * gridWidth(); }
     double snapped (double b) const { return std::round (b / snap) * snap; }
-    float yFor (int pitch) const    { return (float) (topPitch() - pitch) * rowHeight(); }
+    float yFor (int pitch) const    { return (float) ruler + (float) (topPitch() - pitch) * rowHeight(); }
 
     double beatAt (float x) const
     {
@@ -224,7 +246,7 @@ private:
 
     int pitchAt (float y) const
     {
-        return juce::jlimit (lowPitch, topPitch(), topPitch() - (int) (y / rowHeight()));
+        return juce::jlimit (lowPitch, topPitch(), topPitch() - (int) ((y - (float) ruler) / rowHeight()));
     }
 
     juce::Rectangle<float> boundsOf (const Note& n) const
@@ -248,7 +270,7 @@ private:
         juce::Path path;
         path.startNewSubPath (x1, y1);
         path.cubicTo ((x1 + x2) / 2.0f, y1, (x1 + x2) / 2.0f, y2, x2, y2);
-        g.setColour (juce::Colour (0xffff8a90));
+        g.setColour (juce::Colour (0xffff3440));
         g.strokePath (path, juce::PathStrokeType (2.0f));
     }
 

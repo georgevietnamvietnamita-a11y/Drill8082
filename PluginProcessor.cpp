@@ -53,6 +53,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Drill808Processor::createLay
     choice ("key",    "Key",    { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0);
     choice ("scale",  "Scale",  { "Minor", "Major" }, 0);
     choice ("mode",   "Mode",   { "Safe", "Creative", "Experimental" }, 1);
+    choice ("sound",  "808 Type", { "Drill Classic", "Heavy Distorted", "Clean Sub", "Punchy Short", "Long Slide" }, 0);
     choice ("octave", "Octave", { "-1", "0", "+1" }, 1);
     return layout;
 }

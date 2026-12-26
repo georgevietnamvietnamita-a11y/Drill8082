@@ -1,162 +1,334 @@
 #include "PluginEditor.h"
-#include "Generator.h"
+#include "Art.h"
 
 namespace
 {
-    const juce::Colour background { 0xff0b0809 };
-    const juce::Colour red        { 0xffe8101f };
-    const char* const ids[]   { "sub", "punch", "glide", "decay", "tone", "drive", "pitch", "volume",
-                                "density", "variation", "slides", "intensity", "slidelen" };
-    const char* const names[] { "SUB", "PUNCH", "GLIDE", "DECAY", "TONE", "DRIVE", "PITCH", "VOLUME",
-                                "DENSITY", "VARIATION", "SLIDE DENSITY", "SLIDE INTENS.", "SLIDE LENGTH" };
-    const char* const choiceIds[] { "style", "key", "scale", "octave", "mode" };
+    const juce::Colour black { 0xff0a0708 }, panelFill { 0xff110b0d }, red { 0xffe8101f },
+                       line { 0xff5a1218 }, grey { 0xffb9b4b5 };
+
+    juce::Font bold (float size)    { return juce::Font (juce::FontOptions (size, juce::Font::bold)); }
+
+    struct Knob { const char* id; int x, y, w, h; bool textRight; };
+
+    // Las tres últimas viven en el panel del engranaje
+    const Knob knobList[] {
+        { "glide",     1099, 188,  70, 66, false }, { "variation", 1228, 188, 70, 66, false },
+        { "intensity", 1236, 503,  88, 32, true  }, { "slidelen",  1236, 535, 88, 32, true  },
+        { "slides",    1236, 567,  88, 32, true  }, { "humanize",   148, 672, 104, 42, true },
+        { "velocity",   258, 672, 100, 42, true }, { "density",    510, 672, 104, 42, true },
+        { "punch",      724, 664,  52, 64, false }, { "decay",      798, 664, 52, 64, false },
+        { "tone",       872, 664,  52, 64, false }, { "sub",        946, 664, 52, 64, false },
+        { "drive",       32,  68,  80, 78, false }, { "pitch",      132,  68, 80, 78, false },
+        { "volume",     232,  68,  80, 78, false } };
+
+    constexpr int firstHidden = 12;
+    const char* const choiceIds[] { "style", "key", "scale", "octave", "mode", "sound" };
+
+    struct Sound { float sub, punch, tone, drive, decay; };
+    const Sound sounds[] { { 100, 70, 50, 30, 1.5f }, { 60, 75, 70, 80, 1.5f }, { 100, 35, 25, 5, 2.5f },
+                           { 90, 100, 55, 40, 0.6f }, { 100, 55, 45, 25, 4.0f } };
+
+    void box (juce::Graphics& g, juce::Rectangle<float> area)
+    {
+        g.setColour (panelFill);
+        g.fillRoundedRectangle (area, 9.0f);
+        g.setColour (line);
+        g.drawRoundedRectangle (area, 9.0f, 1.3f);
+    }
+
+    void text (juce::Graphics& g, const juce::String& s, int x, int y, int w, float size, juce::Colour colour,
+               juce::Justification where = juce::Justification::centredLeft)
+    {
+        g.setColour (colour);
+        g.setFont (bold (size));
+        g.drawText (s, x, y, w, 20, where);
+    }
 }
 
-RedKnobs::RedKnobs()
+DrillLook::DrillLook()
 {
-    setColour (juce::Slider::textBoxTextColourId, juce::Colours::lightgrey);
+    setColour (juce::Slider::textBoxTextColourId, grey);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    setColour (juce::Label::textColourId, juce::Colours::white);
-    setColour (juce::TextButton::buttonColourId, red);
-    setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-    setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff160d0f));
-    setColour (juce::ComboBox::outlineColourId, red.withAlpha (0.6f));
-    setColour (juce::ComboBox::arrowColourId, red);
-    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff160d0f));
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, red);
+    setColour (juce::TextButton::textColourOffId, grey);
+    setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    setColour (juce::ComboBox::textColourId, juce::Colours::white);
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff140c0e));
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff8a1018));
 }
 
-void RedKnobs::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
-                                 float position, float startAngle, float endAngle, juce::Slider&)
+void DrillLook::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
+                                  float position, float startAngle, float endAngle, juce::Slider&)
 {
-    const auto area = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (8.0f);
+    const auto area = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (3.0f);
     const float radius = juce::jmin (area.getWidth(), area.getHeight()) / 2.0f;
     const auto centre = area.getCentre();
     const float angle = startAngle + position * (endAngle - startAngle);
+    const float inner = radius * 0.72f;
 
-    g.setColour (juce::Colour (0xff1c1718));
-    g.fillEllipse (centre.x - radius + 6, centre.y - radius + 6, radius * 2 - 12, radius * 2 - 12);
+    g.setGradientFill ({ juce::Colour (0xff2b2628), centre.x, centre.y - inner,
+                         juce::Colour (0xff070506), centre.x, centre.y + inner, false });
+    g.fillEllipse (centre.x - inner, centre.y - inner, inner * 2, inner * 2);
 
-    auto arc = [&] (float from, float to, juce::Colour colour)
+    auto arc = [&] (float to, juce::Colour colour, float thickness)
     {
         juce::Path path;
-        path.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, from, to, true);
+        path.addCentredArc (centre.x, centre.y, radius - 1.5f, radius - 1.5f, 0.0f, startAngle, to, true);
         g.setColour (colour);
-        g.strokePath (path, juce::PathStrokeType (5.0f));
+        g.strokePath (path, juce::PathStrokeType (thickness));
     };
-
-    arc (startAngle, endAngle, juce::Colour (0xff33161a));
-    arc (startAngle, angle, red);
+    arc (endAngle, juce::Colour (0xff3a1217), 3.0f);
+    arc (angle, red.withAlpha (0.3f), 6.0f);          // brillo neón
+    arc (angle, red, 3.0f);
 
     g.setColour (juce::Colours::white);
-    g.drawLine ({ centre.getPointOnCircumference (radius * 0.25f, angle),
-                  centre.getPointOnCircumference (radius * 0.7f, angle) }, 2.5f);
+    g.drawLine ({ centre.getPointOnCircumference (inner * 0.35f, angle),
+                  centre.getPointOnCircumference (inner * 0.9f, angle) }, 1.8f);
 }
 
-Drill808Editor::Drill808Editor (Drill808Processor& p)
-    : AudioProcessorEditor (p), drill (p), roll (p)
+void DrillLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
 {
-    setLookAndFeel (&look);
+    const auto area = b.getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (b.getToggleState() || down ? juce::Colour (0xffb30f1a)
+                                            : juce::Colour (over ? 0xff2a1114 : 0xff140c0e));
+    g.fillRoundedRectangle (area, 6.0f);
+    g.setColour (red.withAlpha (over || b.getToggleState() ? 1.0f : 0.55f));
+    g.drawRoundedRectangle (area, 6.0f, 1.2f);
+}
 
-    for (size_t i = 0; i < (size_t) numKnobs; ++i)
+void DrillLook::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox&)
+{
+    const auto area = juce::Rectangle<int> (width, height).toFloat().reduced (1.0f);
+    g.setColour (juce::Colour (0xff100a0c));
+    g.fillRoundedRectangle (area, 7.0f);
+    g.setColour (red.withAlpha (0.55f));
+    g.drawRoundedRectangle (area, 7.0f, 1.2f);
+
+    const float x = (float) width - 18.0f, y = (float) height / 2.0f;
+    juce::Path arrow;
+    arrow.startNewSubPath (x - 5.0f, y - 2.5f);
+    arrow.lineTo (x, y + 3.0f);
+    arrow.lineTo (x + 5.0f, y - 2.5f);
+    g.setColour (red);
+    g.strokePath (arrow, juce::PathStrokeType (2.4f));
+}
+
+juce::Font DrillLook::getTextButtonFont (juce::TextButton&, int height) { return bold (height > 40 ? 18.0f : 13.0f); }
+juce::Font DrillLook::getComboBoxFont (juce::ComboBox&)                 { return juce::Font (juce::FontOptions (15.0f)); }
+
+void DrillLook::positionComboBoxText (juce::ComboBox& b, juce::Label& label)
+{
+    label.setBounds (4, 1, b.getWidth() - 30, b.getHeight() - 2);
+    label.setFont (getComboBoxFont (b));
+}
+
+void SlideList::paint (juce::Graphics& g)
+{
+    const float row = (float) getHeight() / 8.0f;
+
+    for (int i = 0; i < 8; ++i)
     {
-        knobs[i].setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        knobs[i].setTextBoxStyle (juce::Slider::TextBoxBelow, false, 90, 18);
-        addAndMakeVisible (knobs[i]);
+        const auto area = juce::Rectangle<float> (0.0f, (float) i * row, (float) getWidth(), row);
+        const bool on = i == selected;
 
-        labels[i].setText (names[i], juce::dontSendNotification);
-        labels[i].setJustificationType (juce::Justification::centred);
-        addAndMakeVisible (labels[i]);
+        if (on)
+        {
+            g.setColour (juce::Colour (0xff4a0a10));
+            g.fillRoundedRectangle (area.reduced (1.0f), 5.0f);
+            g.setColour (red);
+            g.drawRoundedRectangle (area.reduced (1.0f), 5.0f, 1.0f);
+            g.fillEllipse (area.getRight() - 18.0f, area.getCentreY() - 4.0f, 8.0f, 8.0f);
+        }
 
-        links[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-            p.parameters, ids[i], knobs[i]);
-        knobs[i].setTextValueSuffix (" " + p.parameters.getParameter (ids[i])->getLabel());
-        knobs[i].updateText();
+        // Dibujito de slide, distinto en cada preset
+        juce::Path icon;
+        float x = 10.0f, y = area.getCentreY() + (i % 2 == 0 ? 3.0f : -1.0f);
+        icon.startNewSubPath (x, y);
+        for (int step = 0; step < 3; ++step)
+        {
+            const float nextY = area.getCentreY() + (float) ((i * 5 + step * 7) % 11 - 5);
+            icon.lineTo (x + 7.0f, y);
+            icon.cubicTo (x + 10.0f, y, x + 9.0f, nextY, x + 12.0f, nextY);
+            x += 12.0f;
+            y = nextY;
+        }
+        g.setColour (on ? red : juce::Colour (0xff8f898b));
+        g.strokePath (icon, juce::PathStrokeType (on ? 2.2f : 1.3f));
+
+        g.setColour (on ? juce::Colours::white : grey);
+        g.setFont (juce::Font (juce::FontOptions (14.0f)));
+        g.drawText (gen::styles()[(size_t) i].name, area.withTrimmedLeft (58.0f), juce::Justification::centredLeft);
+    }
+}
+
+Drill808Panel::Drill808Panel (Drill808Processor& p)
+    : drill (p),
+      headerArt (juce::ImageFileFormat::loadFrom (art::header, sizeof (art::header))),
+      badgeArt (juce::ImageFileFormat::loadFrom (art::badge, sizeof (art::badge))),
+      roll (p)
+{
+    addAndMakeVisible (roll);
+    addAndMakeVisible (slideList);
+    roll.setBounds (12, 270, 1078, 328);
+    slideList.setBounds (1108, 312, 217, 182);
+    slideList.choose = [this] (int index) { choices[0].setSelectedItemIndex (index); };
+
+    auto place = [this] (juce::Component& c, int x, int y, int w, int h)
+    {
+        addAndMakeVisible (c);
+        c.setBounds (x, y, w, h);
+    };
+
+    place (playButton, 140, 6, 70, 26);    place (undoButton, 214, 6, 70, 26);
+    place (clearButton, 288, 6, 70, 26);   place (randomButton, 362, 6, 100, 26);
+    place (kickButton, 466, 6, 130, 26);   place (dragButton, 600, 6, 112, 26);
+    place (saveButton, 716, 6, 100, 26);   place (status, 826, 6, 505, 26);
+    place (detectButton, 842, 67, 131, 35);
+    place (generateButton, 769, 192, 268, 47);
+    generateButton.setColour (juce::TextButton::textColourOffId, red);
+    generateButton.setButtonText ("      GENERATE PATTERN");
+    place (previousStyle, 256, 198, 28, 36); place (nextStyle, 450, 198, 28, 36);
+    place (quantizeButton, 30, 710, 86, 18);
+    status.setJustificationType (juce::Justification::centredRight);
+    status.setColour (juce::Label::textColourId, grey);
+
+    // Listas desplegables
+    const juce::Rectangle<int> choiceBounds[] { { 284, 198, 166, 36 }, { 479, 67, 198, 35 }, { 679, 67, 145, 35 },
+                                                { 612, 674, 66, 34 }, { 0, 0, 0, 0 }, { 30, 197, 186, 38 } };
+    for (size_t i = 0; i < (size_t) numChoices; ++i)
+    {
+        auto* parameter = dynamic_cast<juce::AudioParameterChoice*> (p.parameters.getParameter (choiceIds[i]));
+        auto items = parameter->choices;
+        if (i == 1) for (auto& item : items) item = "Project Key: " + item;
+        if (i == 2) for (auto& item : items) item = "Scale: " + item;
+
+        choices[i].addItemList (items, 1);
+        choiceLinks[i] = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+            p.parameters, choiceIds[i], choices[i]);
+
+        if (i != 4)     // el modo se elige con tres botones
+            place (choices[i], choiceBounds[i].getX(), choiceBounds[i].getY(),
+                   choiceBounds[i].getWidth(), choiceBounds[i].getHeight());
     }
 
-    playButton.onClick  = [this] { drill.setPreview (! drill.isPreviewing()); };
+    const char* const modeNames[] { "SAFE", "CREATIVE", "EXPERIM." };
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& b = modeButtons[(size_t) i];
+        b.setButtonText (modeNames[i]);
+        b.onClick = [this, i] { choices[4].setSelectedItemIndex (i); };
+        place (b, 500 + i * 68, 198, 68, 38);
+    }
 
-    snapBox.addItemList ({ "1/8", "1/16", "1/32", "1/8 tresillo" }, 1);
+    snapBox.addItemList ({ "1/8", "1/16", "1/32", "1/8T" }, 1);
     snapBox.onChange = [this]
     {
         const double values[] { 0.5, 0.25, 0.125, 1.0 / 3.0 };
         roll.setSnap (values[juce::jlimit (0, 3, snapBox.getSelectedItemIndex())]);
     };
     snapBox.setSelectedItemIndex (1);
+    place (snapBox, 30, 672, 86, 34);
 
     for (int bars : { 1, 2, 4, 8 })
-        barsBox.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), bars);
+        barsBox.addItem (juce::String (bars) + (bars == 1 ? " Bar" : " Bars"), bars);
     barsBox.setSelectedId (p.getPattern().bars, juce::dontSendNotification);
     barsBox.onChange = [this] { roll.setBars (barsBox.getSelectedId()); };
+    place (barsBox, 387, 672, 100, 34);
 
-    for (size_t i = 0; i < (size_t) numChoices; ++i)
+    addChildComponent (drawer);
+    drawer.setBounds (12, 40, 318, 112);
+
+    for (size_t i = 0; i < (size_t) numKnobs; ++i)
     {
-        auto* parameter = dynamic_cast<juce::AudioParameterChoice*> (p.parameters.getParameter (choiceIds[i]));
-        choices[i].addItemList (parameter->choices, 1);
-        choiceLinks[i] = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
-            p.parameters, choiceIds[i], choices[i]);
-        addAndMakeVisible (choices[i]);
+        const auto& k = knobList[i];
+        auto& knob = knobs[i];
+        knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        knob.setTextBoxStyle (k.textRight ? juce::Slider::TextBoxRight : juce::Slider::TextBoxBelow,
+                              false, k.textRight ? 52 : k.w, 18);
+        links[i] = std::make_unique<Attachment> (p.parameters, k.id, knob);
+        const auto unit = p.parameters.getParameter (k.id)->getLabel();
+        knob.setTextValueSuffix (unit == "%" ? unit : " " + unit);
+        knob.updateText();
+        knob.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        knob.setColour (juce::Slider::textBoxTextColourId, grey);
+        knob.setBounds (k.x, k.y, k.w, k.h);
+        if ((int) i < firstHidden)
+            addAndMakeVisible (knob);
+        else
+            addChildComponent (knob);
     }
 
     if (! p.parameters.state.hasProperty ("appliedStyle"))
         p.parameters.state.setProperty ("appliedStyle", choices[0].getSelectedItemIndex(), nullptr);
+    if (! p.parameters.state.hasProperty ("appliedSound"))
+        p.parameters.state.setProperty ("appliedSound", choices[5].getSelectedItemIndex(), nullptr);
 
+    choices[0].onChange    = [this] { applyStyle(); };
+    choices[5].onChange    = [this] { applySound(); };
+    previousStyle.onClick  = [this] { choices[0].setSelectedItemIndex ((choices[0].getSelectedItemIndex() + 7) % 8); };
+    nextStyle.onClick      = [this] { choices[0].setSelectedItemIndex ((choices[0].getSelectedItemIndex() + 1) % 8); };
+    playButton.onClick     = [this] { drill.setPreview (! drill.isPreviewing()); };
+    generateButton.onClick = [this] { generatePattern(); };
+    undoButton.onClick     = [this] { undo(); };
+    clearButton.onClick    = [this] { history.push_back (roll.current()); roll.clear(); };
     kickButton.onClick     = [this] { toggleKick(); };
     quantizeButton.onClick = [this] { quantizeNotes(); };
     randomButton.onClick   = [this] { randomize(); };
     detectButton.onClick   = [this] { toggleDetect(); };
     saveButton.onClick     = [this] { saveMidi(); };
     dragButton.makeFile    = [this] { return temporaryMidi(); };
+    gearButton.onClick     = [this] { showSettings (! settingsOpen); };
+    gearButton.setAlpha (0.0f);                 // el engranaje se dibuja encima
+    place (gearButton, 8, 4, 30, 30);
 
-    const char* const feelIds[] { "humanize", "velocity" };
-    const char* const feelNames[] { "HUMANIZE", "VELOCITY" };
-    for (size_t i = 0; i < 2; ++i)
-    {
-        feel[i].setSliderStyle (juce::Slider::LinearHorizontal);
-        feel[i].setTextBoxStyle (juce::Slider::TextBoxRight, false, 54, 24);
-        feel[i].setColour (juce::Slider::trackColourId, red);
-        feel[i].setColour (juce::Slider::thumbColourId, juce::Colours::white);
-        feelLinks[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
-            p.parameters, feelIds[i], feel[i]);
-        feel[i].setTextValueSuffix (" %");
-        feel[i].updateText();
-        feelLabels[i].setText (feelNames[i], juce::dontSendNotification);
-        addAndMakeVisible (feel[i]);
-        addAndMakeVisible (feelLabels[i]);
-    }
-
-    for (auto* c : std::initializer_list<juce::Component*> { &quantizeButton, &randomButton, &detectButton,
-                                                            &saveButton, &dragButton })
-        addAndMakeVisible (c);
-    addAndMakeVisible (kickButton);
-
-    status.setJustificationType (juce::Justification::centred);
-    addAndMakeVisible (status);
-
-    choices[0].onChange    = [this] { applyStyle(); };
-    generateButton.onClick = [this] { generatePattern(); };
-    undoButton.onClick     = [this] { undo(); };
-    clearButton.onClick    = [this] { history.push_back (roll.current()); roll.clear(); };
-
-    for (auto* c : std::initializer_list<juce::Component*> { &playButton, &clearButton, &undoButton,
-                                                            &generateButton, &snapBox, &barsBox, &roll })
-        addAndMakeVisible (c);
-
-    setSize (1100, 730);
+    setSize (designWidth, designHeight);
     startTimerHz (30);
 }
 
-Drill808Editor::~Drill808Editor()
+Drill808Panel::~Drill808Panel()
 {
     drill.keyListening = false;
     if (drill.kickCapture.load())
         toggleKick();
     drill.setKeyNote (-1);
-    setLookAndFeel (nullptr);
+}
+
+void Drill808Panel::showSettings (bool open)
+{
+    settingsOpen = open;
+    drawer.setVisible (open);
+    drawer.toFront (false);
+    for (int i = firstHidden; i < numKnobs; ++i)
+    {
+        knobs[(size_t) i].setVisible (open);
+        knobs[(size_t) i].toFront (false);
+    }
+    repaint();
+}
+
+void Drill808Panel::setValue (const char* id, float value)
+{
+    auto* parameter = drill.parameters.getParameter (id);
+    parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+}
+
+// 808 TYPE / STYLE: cambia el carácter del sonido
+void Drill808Panel::applySound()
+{
+    const int index = choices[5].getSelectedItemIndex();
+    if (index < 0 || index == (int) drill.parameters.state.getProperty ("appliedSound", -1))
+        return;
+
+    drill.parameters.state.setProperty ("appliedSound", index, nullptr);
+    const auto& s = sounds[index];
+    setValue ("sub", s.sub);
+    setValue ("punch", s.punch);
+    setValue ("tone", s.tone);
+    setValue ("drive", s.drive);
+    setValue ("decay", s.decay);
 }
 
 // Al elegir otro preset se cargan sus valores de partida (luego puedes cambiarlos)
-void Drill808Editor::applyStyle()
+void Drill808Panel::applyStyle()
 {
     const int index = choices[0].getSelectedItemIndex();
     if (index < 0 || index == (int) drill.parameters.state.getProperty ("appliedStyle", -1))
@@ -179,7 +351,7 @@ void Drill808Editor::applyStyle()
     set ("glide", style.glideMs);
 }
 
-void Drill808Editor::generatePattern()
+void Drill808Panel::generatePattern()
 {
     auto get = [this] (const char* id) { return drill.parameters.getRawParameterValue (id)->load(); };
 
@@ -222,7 +394,7 @@ void Drill808Editor::generatePattern()
 }
 
 // ¿El patrón sigue igual que como salió del generador?
-bool Drill808Editor::isUnedited() const
+bool Drill808Panel::isUnedited() const
 {
     const auto now = roll.current();
     const auto& last = drill.lastPattern;
@@ -241,7 +413,7 @@ bool Drill808Editor::isUnedited() const
 }
 
 // Al mover una perilla de slide se rehacen solo los slides del patrón actual
-void Drill808Editor::updateSlides()
+void Drill808Panel::updateSlides()
 {
     const bool unedited = isUnedited();
     status.setText (unedited ? "Slides en vivo: mueve las perillas de slide"
@@ -267,7 +439,7 @@ void Drill808Editor::updateSlides()
 }
 
 // Cambia los ajustes del generador dentro de márgenes musicales y genera
-void Drill808Editor::randomize()
+void Drill808Panel::randomize()
 {
     auto& random = juce::Random::getSystemRandom();
     auto set = [this, &random] (const char* id, int low, int high)
@@ -284,14 +456,14 @@ void Drill808Editor::randomize()
     generatePattern();
 }
 
-void Drill808Editor::quantizeNotes()
+void Drill808Panel::quantizeNotes()
 {
     history.push_back (roll.current());
     roll.load (tools::quantize (roll.current(), roll.getSnap()));
 }
 
 // Primer clic: escucha notas MIDI. Segundo clic: elige la tonalidad más probable
-void Drill808Editor::toggleDetect()
+void Drill808Panel::toggleDetect()
 {
     if (! drill.keyListening.load())
     {
@@ -319,10 +491,11 @@ void Drill808Editor::toggleDetect()
 
     choices[1].setSelectedItemIndex (key.root);
     choices[2].setSelectedItemIndex (key.minor ? 0 : 1);
-    message = "Tonalidad estimada: " + choices[1].getText() + " " + choices[2].getText();
+    message = "Tonalidad estimada: " + choices[1].getText().fromFirstOccurrenceOf (": ", false, false)
+              + (key.minor ? " Minor" : " Major");
 }
 
-bool Drill808Editor::writeMidi (const juce::File& file) const
+bool Drill808Panel::writeMidi (const juce::File& file) const
 {
     auto get = [this] (const char* id) { return drill.parameters.getRawParameterValue (id)->load() / 100.0f; };
     const auto pattern = tools::perform (drill.getPattern(), get ("humanize"), get ("velocity"));
@@ -343,7 +516,7 @@ bool Drill808Editor::writeMidi (const juce::File& file) const
     return out.openedOk() && midi.writeTo (out);
 }
 
-juce::File Drill808Editor::temporaryMidi() const
+juce::File Drill808Panel::temporaryMidi() const
 {
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Drill808");
     folder.createDirectory();
@@ -351,7 +524,7 @@ juce::File Drill808Editor::temporaryMidi() const
     return writeMidi (file) ? file : juce::File();
 }
 
-void Drill808Editor::saveMidi()
+void Drill808Panel::saveMidi()
 {
     chooser = std::make_unique<juce::FileChooser> (
         "Guardar patron MIDI",
@@ -370,7 +543,7 @@ void Drill808Editor::saveMidi()
                           });
 }
 
-std::vector<int> Drill808Editor::storedKick() const
+std::vector<int> Drill808Panel::storedKick() const
 {
     std::vector<int> ticks;
     for (const auto& text : juce::StringArray::fromTokens (drill.parameters.state.getProperty ("kick").toString(), ",", ""))
@@ -380,7 +553,7 @@ std::vector<int> Drill808Editor::storedKick() const
 }
 
 // Primer clic: empieza a escuchar. Segundo clic: guarda lo escuchado (se guarda con el proyecto)
-void Drill808Editor::toggleKick()
+void Drill808Panel::toggleKick()
 {
     if (! drill.kickCapture.load())
     {
@@ -399,7 +572,7 @@ void Drill808Editor::toggleKick()
     drill.parameters.state.setProperty ("kick", ticks.joinIntoString (","), nullptr);
 }
 
-void Drill808Editor::undo()
+void Drill808Panel::undo()
 {
     if (history.empty())
         return;
@@ -408,17 +581,22 @@ void Drill808Editor::undo()
     history.pop_back();
 }
 
-void Drill808Editor::timerCallback()
+void Drill808Panel::timerCallback()
 {
     playButton.setButtonText (drill.isPreviewing() ? "STOP" : "PLAY");
     barsBox.setSelectedId (roll.refresh(), juce::dontSendNotification);
+    slideList.setSelected (choices[0].getSelectedItemIndex());
+
+    for (int i = 0; i < 3; ++i)
+        modeButtons[(size_t) i].setToggleState (i == choices[4].getSelectedItemIndex(), juce::dontSendNotification);
+
     updateSlides();
 
     const auto kicks = (int) storedKick().size();
-    kickButton.setButtonText (drill.kickCapture.load() ? "PARAR CAPTURA"
-                              : kicks > 0 ? "KICK: " + juce::String (kicks) + " golpes" : "CAPTURAR KICK");
+    kickButton.setButtonText (drill.kickCapture.load() ? "STOP KICK"
+                              : kicks > 0 ? "KICK: " + juce::String (kicks) : "CAPTURE KICK");
     if (drill.kickCapture.load())
-        status.setText (juce::String::fromUTF8 ("Dale Play en FL con las notas del kick"), juce::dontSendNotification);
+        status.setText ("Dale Play en FL con las notas del kick", juce::dontSendNotification);
 
     detectButton.setButtonText (drill.keyListening.load() ? "TERMINAR" : "AUTO DETECT");
     if (drill.keyListening.load())
@@ -430,74 +608,90 @@ void Drill808Editor::timerCallback()
     }
 }
 
-void Drill808Editor::paint (juce::Graphics& g)
+void Drill808Panel::paint (juce::Graphics& g)
 {
-    g.fillAll (background);
+    g.fillAll (black);
+    text (g, "Drill808", 46, 9, 90, 16.0f, grey);
+    g.drawImage (headerArt, { 6.0f, 36.0f, 1334.0f, 120.0f });
+
+    box (g, { 12, 160, 718, 99 });
+    box (g, { 738, 160, 322, 99 });
+    box (g, { 1068, 159, 265, 100 });
+    box (g, { 1100, 272, 233, 326 });
+    box (g, { 1107, 309, 219, 188 });
+    box (g, { 12, 609, 352, 123 });
+    box (g, { 373, 609, 320, 123 });
+    box (g, { 702, 609, 317, 123 });
+
+    const auto centred = juce::Justification::centred;
+    text (g, "808 TYPE / STYLE",        30, 172, 200, 14.0f, red);
+    text (g, "DRILL STYLE PRESETS",    260, 173, 220, 14.0f, red);
+    text (g, "MODE",                   510, 173,  80, 14.0f, red);
+    text (g, "PATTERN GENERATOR",      756, 169, 220, 14.0f, red);
+    text (g, "SPEED",                 1099, 167,  70, 14.0f, red, centred);
+    text (g, "VARIATION",             1215, 167,  96, 14.0f, red, centred);
+    text (g, "SLIDE PATTERNS (AUTO)", 1112, 281, 215, 14.0f, red);
+    text (g, "SLIDE INTENSITY",       1112, 509, 122, 13.0f, grey);
+    text (g, "SLIDE LENGTH",          1112, 541, 122, 13.0f, grey);
+    text (g, "SLIDE DENSITY",         1112, 573, 122, 13.0f, grey);
+    text (g, "QUANTIZE & HUMANIZE",     26, 615, 250, 14.0f, red);
+    text (g, "QUANTIZE",                30, 648,  90, 12.0f, grey);
+    text (g, "HUMANIZE",               148, 648, 100, 12.0f, grey);
+    text (g, "VELOCITY",               268, 648, 100, 12.0f, grey);
+    text (g, "PATTERN CONTROLS",       386, 615, 200, 14.0f, red);
+    text (g, "LENGTH",                 388, 648,  80, 12.0f, grey);
+    text (g, "DENSITY",                512, 648,  80, 12.0f, grey);
+    text (g, "OCTAVE",                 613, 648,  70, 12.0f, grey);
+    text (g, "808 FX",                 714, 615,  80, 14.0f, red);
+    const char* const fx[] { "PUNCH", "DECAY", "TONE", "SUB" };
+    for (int i = 0; i < 4; ++i)
+        text (g, fx[i], 720 + i * 74, 642, 60, 12.0f, grey, centred);
+
+    g.drawImage (badgeArt, { 1033.0f, 612.0f, 297.0f, 118.0f });
+    g.setColour (line);
+    g.drawRect (getLocalBounds(), 2);
+    text (g, "Clic: crear o mover  |  Borde derecho: alargar  |  Clic derecho: borrar  |  Rueda: subir o bajar",
+          12, 735, 1322, 12.0f, juce::Colour (0xff6f696b), centred);
+}
+
+// El engranaje y el panel de ajustes extra van por encima de todo
+void Drill808Panel::paintOverChildren (juce::Graphics& g)
+{
+    juce::Path gear;
+    gear.addStar ({ 23.0f, 19.0f }, 8, 7.0f, 10.5f);
+    gear.addEllipse (19.5f, 15.5f, 7.0f, 7.0f);
+    gear.setUsingNonZeroWinding (false);
+    g.setColour (settingsOpen ? red : grey);
+    g.fillPath (gear);
+
+    // Dado del botón GENERATE PATTERN
     g.setColour (red);
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (6.0f), 8.0f, 1.5f);
+    g.drawRoundedRectangle (786.0f, 203.0f, 24.0f, 24.0f, 5.0f, 2.2f);
+    for (const auto& dot : { juce::Point<float> (792.0f, 209.0f), { 798.0f, 215.0f }, { 804.0f, 221.0f } })
+        g.fillEllipse (dot.x - 2.0f, dot.y - 2.0f, 4.0f, 4.0f);
+}
 
-    g.setFont (juce::Font (juce::FontOptions (54.0f, juce::Font::bold | juce::Font::italic)));
-    g.drawText ("Drill808", 24, 14, 320, 58, juce::Justification::left);
-    g.setFont (juce::Font (juce::FontOptions (34.0f, juce::Font::italic)));
-    g.drawText ("y1had", getWidth() - 150, 24, 130, 40, juce::Justification::right);
+Drill808Editor::Drill808Editor (Drill808Processor& p)
+    : AudioProcessorEditor (p)
+{
+    setLookAndFeel (&look);
+    panel = std::make_unique<Drill808Panel> (p);
+    addAndMakeVisible (*panel);
 
-    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-    g.drawText ("KEY", 380, 20, 100, 18, juce::Justification::left);
-    g.drawText ("SCALE", 490, 20, 130, 18, juce::Justification::left);
-    g.drawText ("OCTAVE", 630, 20, 100, 18, juce::Justification::left);
-    g.drawText ("DRILL STYLE PRESETS  /  MODE", 16, 212, 300, 18, juce::Justification::left);
-    g.drawRoundedRectangle (10.0f, 206.0f, (float) getWidth() - 20.0f, 126.0f, 8.0f, 1.0f);
+    setResizable (true, true);
+    getConstrainer()->setFixedAspectRatio ((double) Drill808Panel::designWidth / Drill808Panel::designHeight);
+    setResizeLimits (942, 531, 1750, 985);
+    setSize (1212, 682);                       // 90 % del tamaño de la imagen
+}
 
-    g.setColour (juce::Colours::lightgrey);
-    g.setFont (juce::Font (juce::FontOptions (13.0f)));
-    g.drawText ("P A T T E R N   G E N E R A T O R", 30, 70, 320, 18, juce::Justification::left);
-    g.drawText (juce::String::fromUTF8 ("Clic: crear o mover  \xc2\xb7  Borde derecho: alargar  \xc2\xb7  "
-                                        "Clic derecho: borrar  \xc2\xb7  Rueda: subir o bajar  \xc2\xb7  "
-                                        "Montar una nota sobre la siguiente: slide"),
-                16, getHeight() - 30, getWidth() - 32, 20, juce::Justification::centred);
+Drill808Editor::~Drill808Editor()
+{
+    panel.reset();
+    setLookAndFeel (nullptr);
 }
 
 void Drill808Editor::resized()
 {
-    auto place = [this] (int i, int x, int y, int width)
-    {
-        const auto k = (size_t) i;
-        labels[k].setBounds (x, y, width, 18);
-        knobs[k].setBounds (x, y + 18, width, 90);
-    };
-
-    const int width = (getWidth() - 32) / 8;
-    for (int i = 0; i < 8; ++i)
-        place (i, 16 + i * width, 94, width);
-
-    for (int i = 8; i < numKnobs; ++i)                  // perillas del generador
-        place (i, 540 + (i - 8) * 109, 214, 109);
-
-    choices[0].setBounds (16, 234, 250, 34);
-    choices[4].setBounds (276, 234, 240, 34);
-    generateButton.setBounds (16, 278, 500, 44);
-    choices[1].setBounds (380, 40, 100, 30);
-    choices[2].setBounds (490, 40, 130, 30);
-    choices[3].setBounds (630, 40, 100, 30);
-
-    playButton.setBounds (16, 340, 110, 32);
-    clearButton.setBounds (136, 340, 110, 32);
-    undoButton.setBounds (256, 340, 110, 32);
-    kickButton.setBounds (376, 340, 160, 32);
-    status.setBounds (540, 340, getWidth() - 834, 32);
-    snapBox.setBounds (getWidth() - 286, 340, 140, 32);
-    barsBox.setBounds (getWidth() - 136, 340, 120, 32);
-    detectButton.setBounds (746, 40, 150, 30);
-
-    quantizeButton.setBounds (16, 376, 110, 32);
-    randomButton.setBounds (136, 376, 120, 32);
-    dragButton.setBounds (266, 376, 160, 32);
-    saveButton.setBounds (436, 376, 140, 32);
-    for (int i = 0; i < 2; ++i)
-    {
-        feelLabels[(size_t) i].setBounds (590 + i * 250, 376, 84, 32);
-        feel[(size_t) i].setBounds (674 + i * 250, 376, 160, 32);
-    }
-
-    roll.setBounds (16, 414, getWidth() - 32, getHeight() - 450);
+    if (panel != nullptr)
+        panel->setTransform (juce::AffineTransform::scale ((float) getWidth() / Drill808Panel::designWidth));
 }
